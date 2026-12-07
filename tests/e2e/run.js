@@ -6,7 +6,7 @@ const http = require("http");
 const fs = require("fs");
 const os = require("os");
 
-const EXT = path.resolve(__dirname, "..", "..");
+const EXT = path.resolve(__dirname, "..", "..", "src");
 const SITE = path.join(__dirname, "site");
 const results = [];
 const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ? "  PASS " : "  FAIL ") + name + (extra ? ": " + extra : "")); };

@@ -7,7 +7,7 @@ Static and on-device: no AI agent, no server, no API key, no network requests.
 
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode** (top right).
-3. Click **Load unpacked** and choose this `tablens` folder.
+3. Click **Load unpacked** and choose the `src` folder in this repo.
 4. Pin TabLens from the puzzle-piece menu.
 5. Reload tabs that were already open, or just keep browsing. TabLens reads a page after it finishes loading. Tabs that were open before installing are read the first time you search.
 
@@ -57,28 +57,30 @@ Shortcuts can be changed at `chrome://extensions/shortcuts`.
 ## Project layout
 
 ```
-manifest.json         MV3 manifest
-background.js         service worker: indexing, scoring, grouping/undo, Find coordinator, reveal
-content/extract.js    reads title, meta, headings, visible text (injected on demand)
-content/find.js       live page scan, CSS highlights, on-page find bar
-lib/tokenize.js       words, camelCase split, stopwords, URL terms
-lib/stem.js           Porter stemmer
-lib/query.js          query parser (AND, |, -, "phrase", site:)
-lib/bm25f.js          field-weighted BM25 scorer + fuzzy + opener bonus
-lib/match.js          Find matcher (literal / whole word / regex) + snippets
-lib/store.js          IndexedDB page index
-lib/suggest.js        Phase 2: remembered groups and suggestions (pure functions)
-popup/                popup UI (Group tabs, Find in tabs, Settings)
-tests/lib.test.js     unit tests (node)
-tests/suggest.test.js Phase 2 unit tests (node)
-tests/e2e/run.js      end-to-end test in real Chrome (Playwright)
-tests/e2e/phase2.js   Phase 2 end-to-end test
+src/                      the extension: load this folder unpacked
+  manifest.json           MV3 manifest
+  background.js           service worker: indexing, scoring, grouping/undo, Find coordinator, reveal
+  content/extract.js      reads title, meta, headings, visible text (injected on demand)
+  content/find.js         live page scan, CSS highlights, on-page find bar
+  lib/tokenize.js         words, camelCase split, stopwords, URL terms
+  lib/stem.js             Porter stemmer
+  lib/query.js            query parser (AND, |, -, "phrase", site:)
+  lib/bm25f.js            field-weighted BM25 scorer + fuzzy + opener bonus
+  lib/match.js            Find matcher (literal / whole word / regex) + snippets
+  lib/store.js            IndexedDB page index
+  lib/suggest.js          Phase 2: remembered groups and suggestions (pure functions)
+  popup/                  popup UI (Group tabs, Find in tabs, Settings)
+tests/lib.test.js         unit tests (node)
+tests/suggest.test.js     Phase 2 unit tests (node)
+tests/e2e/run.js          end-to-end test in real Chrome (Playwright)
+tests/e2e/phase2.js       Phase 2 end-to-end test
+docs/                     usage guide, idea, design decisions
 ```
 
 ## Tests
 
 ```bash
-npm test                                   # 36 unit tests, no dependencies
+npm test                                   # 36 unit tests, run from the repo root, no dependencies
 
 npm i -D playwright && npx playwright install chromium
 CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 44 checks
@@ -91,6 +93,6 @@ The end-to-end test loads the extension, opens fixture pages, then checks groupi
 - Page text is stored only in this browser's IndexedDB. Entries for closed tabs are deleted after 7 days. **Settings (the ⋮ button), then Clear saved page text** wipes it.
 - No network requests. The `<all_urls>` permission is needed only to read page text for matching.
 
-See `../decisions.md` for every design decision, and `../phase2.md` for the Phase 2 plan.
+See [decisions.md](decisions.md) for every design decision.
 
 Remembered groups store only group names, colours, site names and about 40 key words each, in this browser.

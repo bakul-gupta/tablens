@@ -8,7 +8,7 @@ const ctx = { console, URL };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 for (const f of ["stem.js", "tokenize.js", "query.js", "bm25f.js", "match.js", "suggest.js"]) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "lib", f), "utf8"), ctx, { filename: f });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "src", "lib", f), "utf8"), ctx, { filename: f });
 }
 const TL = ctx.TL;
 let passed = 0;

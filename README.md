@@ -2,23 +2,31 @@
 
 A Chrome extension that groups tabs by what they're about and finds any text across all open tabs. It runs entirely on-device: no server, no API key, no network requests.
 
-## Repository layout
-
-- [`tablens/`](tablens/) — the extension. See [`tablens/README.md`](tablens/README.md) for install and usage.
-- [`idea.md`](idea.md) — the original idea and goals.
-- [`decisions.md`](decisions.md) — design decisions and their reasons.
-
-## Quick start
+## Install
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and choose the `tablens/` folder.
+2. Click **Load unpacked** and choose the [`src/`](src/) folder.
+
+## Repository layout
+
+```
+src/     the extension (manifest, background, content scripts, lib, popup, icons)
+tests/   unit and end-to-end tests
+docs/    usage guide, original idea, design decisions
+```
+
+- [docs/usage.md](docs/usage.md): how to use it, shortcuts, privacy
+- [docs/idea.md](docs/idea.md): the original idea and goals
+- [docs/decisions.md](docs/decisions.md): design decisions and their reasons
 
 ## Tests
 
+Run from the repo root:
+
 ```sh
-cd tablens
-npm test            # unit tests
-npm install && npm run test:e2e   # end-to-end (Playwright)
+npm test                                   # unit tests, no dependencies
+npm i -D playwright && npx playwright install chromium
+CHROME_PATH=<Chrome for Testing or Chromium> npm run test:e2e
 ```
 
 ## License
