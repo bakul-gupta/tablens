@@ -18,6 +18,7 @@ docs/    usage guide, original idea, design decisions
 - [docs/usage.md](docs/usage.md): how to use it, shortcuts, privacy
 - [docs/idea.md](docs/idea.md): the original idea and goals
 - [docs/decisions.md](docs/decisions.md): design decisions and their reasons
+- [docs/phase2.md](docs/phase2.md): Phase 2 design (Unsorted inbox, suggestions, rules) and what's built
 
 ## Tests
 

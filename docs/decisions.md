@@ -56,7 +56,7 @@ Format: **Decision**, then *why*, then *trade-off / revisit when*.
 
 *Why:* covers normal pages, SPAs and tabs that were open before install, without hammering the browser during a 50-tab session restore.
 
-**B8. Index entries for URLs no longer open are deleted after 7 days (checked on install/startup).**
+**B8. Index entries for URLs no longer open are deleted after 7 days (checked at most once a day, whenever the worker wakes).**
 *Why:* bounded storage, and less page text kept on disk. Matches idea.md §10.
 
 ---
@@ -362,6 +362,16 @@ Shown in that order, most certain first.
 - For a remembered group: those tabs won't be suggested for it again this session, and its `dismissed` count rises, which lowers its future scores.
 - For a new group: that exact set of tabs isn't suggested again this session.
 
+**S10. The words a group was made with become its rules.** Grouping from the Group view saves the search (e.g. `flight|hotel -jobs`) on that remembered group, newest first, at most 10.
+- Rules can be edited in Settings: one box per remembered group, one rule per line, saved when the box loses focus (trimmed, blanks and duplicates dropped). This also lets a group made by hand in Chrome get rules.
+- A loose tab follows a rule when every part of it matches (same syntax as Group: `|`, `-`, quotes, `site:`), with at least one hit in the title, address, description or headings, or 3+ mentions in the page text. One word in a page footer isn't enough.
+- A rule beats similarity: the tab goes to that group even if another group scores higher. The suggestion says "Matches your rule “…”".
+- A rule match can bring a group back with just 1 tab (S3 needs 2 for a guess), because the user wrote the rule.
+- Not these still works per tab. Forget removes the group and its rules. Rules aren't saved when "Remember my groups" is off.
+- *Left out:* saving rules from Find's "Group these tabs" (a find query is not a topic).
+
+**S11. A quoted phrase can be an alternative:** `"amazon prime"|netflix|youtube` means any one of them. Before, a phrase was always its own AND part, so a rule like `amazon prime|netflix` meant "amazon" AND one of the rest, and a Netflix tab never matched. A space still means AND everywhere.
+
 ## T. UI
 
 **T1. Sort is the first view**, with the loose-tab count in its tab. The popup opens on Sort when there are suggestions, otherwise on the last view used.
@@ -396,12 +406,12 @@ New groups get an editable label that grows with its text.
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 25 checks (3 added in v0.2.1 for the add-to-group list and recolouring).
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (8 added in v0.2.1 for the add-to-group list, recolouring and rules).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 
 **U3. Results at build time:**
-- Unit tests: 27/27 for v1 and 9/9 for Phase 2.
+- Unit tests: 29/29 for v1 and 11/11 for Phase 2.
 - End-to-end: 22/22 for v1 and 22/22 for Phase 2.
 - No console errors.
 

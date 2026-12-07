@@ -22,7 +22,9 @@ Static and on-device: no AI agent, no server, no API key, no network requests.
   - **Bring back** a group you made before, with the same name and colour.
   - **Create** a new group for tabs that are clearly about the same thing.
 
-  Each suggestion says why ("Same sites as before", "Shared words").
+  Each suggestion says why ("Same sites as before", "Shared words", "Matches your rule").
+- **Rules:** the words you type to make a group in **Group tabs** are remembered as rules for that group. A new loose tab that matches a rule (e.g. `flight|hotel -jobs`) is suggested for that group first. It must match in its title, address, description or headings, or at least 3 times in the page text.
+- **Edit rules** in Settings: each remembered group has a box with one rule per line, saved when you click away. Use `|` between choices and quotes around words that belong together, e.g. `"amazon prime"|netflix|youtube|jiohotstar`. A space means AND, so `amazon prime|netflix` would need "amazon" **and** one of the others. **Forget** removes the group and its rules.
 - Untick any tab to leave it out, rename a new group before creating it, press **Not these** to stop a suggestion, or **Sort all** to do everything at once. **Undo** reverts the last sort.
 - A tab you drag out of a group yourself is never put back. Tabs restored when Chrome starts are left alone.
 - Settings lists remembered groups, with a colour picker and **Forget** for each. Changing the colour also recolours the group if it's open now, and it comes back in that colour next time.
@@ -39,6 +41,7 @@ Static and on-device: no AI agent, no server, no API key, no network requests.
 | `flight\|hotel\|airbnb` | any of these |
 | `python -jobs` | exclude tabs mentioning "jobs" |
 | `"machine learning"` | exact phrase |
+| `"amazon prime"\|netflix` | the phrase or the word |
 | `site:github.com auth` | only that site |
 
 **Add this tab to a group.** The row at the top of Group tabs lists every group open in this window and every remembered group. Pick one and press **Add** to put the tab you're on into it. Picking a remembered group that isn't open brings it back with the same name and colour. **Undo** reverts it. The row is hidden for pinned tabs and when there are no groups yet.

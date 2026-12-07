@@ -41,7 +41,11 @@ const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ?
   // make "medium" look like it was opened from the react tab
   await new Promise((r) => setTimeout(r, 2500)); // let indexing run
 
-  const indexed = await sw.evaluate(() => self.TL.store.count());
+  let indexed = await sw.evaluate(() => self.TL.store.count());
+  for (let t = 0; t < 20 && indexed < 6; t++) { // slow machines need longer than 2.5 s
+    await new Promise((r) => setTimeout(r, 400));
+    indexed = await sw.evaluate(() => self.TL.store.count());
+  }
   check("pages indexed in IndexedDB", indexed >= 6, indexed + " pages");
 
   const popup = await ctx.newPage();

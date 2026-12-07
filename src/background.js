@@ -134,10 +134,19 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 async function indexAllOpenTabs() {
   const tabs = await chrome.tabs.query({});
   tabs.filter((t) => scriptable(t) && isLoaded(t)).forEach((t, i) => scheduleExtract(t.id, 200 + i * 50));
-  TL.store.purge(tabs.map((t) => t.url), PURGE_AGE_MS).catch(() => {});
 }
 chrome.runtime.onInstalled.addListener(indexAllOpenTabs);
 chrome.runtime.onStartup.addListener(indexAllOpenTabs);
+
+// Chrome often stays open for weeks, so old page text is purged whenever the
+// worker wakes (it sleeps after 30 s idle), at most once a day.
+async function purgeDaily() {
+  const { purgedAt = 0 } = await chrome.storage.local.get("purgedAt");
+  if (Date.now() - purgedAt < 24 * 3600 * 1000) return;
+  await chrome.storage.local.set({ purgedAt: Date.now() });
+  await TL.store.purge((await chrome.tabs.query({})).map((t) => t.url), PURGE_AGE_MS);
+}
+purgeDaily().catch(() => {});
 
 // ---------------------------------------------------------------- scoring docs
 // Body/meta/heading term counts are precomputed at index time, so building docs
@@ -259,13 +268,14 @@ async function saveUndo(prev, title) {
   await chrome.storage.session.set({ lastAction: { at: Date.now(), title, prev } });
 }
 
-async function groupTabs({ tabIds, groupId, title, color, windowId }) {
+async function groupTabs({ tabIds, groupId, title, color, windowId, query }) {
   const tabs = await liveTabs(tabIds, windowId);
   const skipped = tabIds.length - tabs.length;
   if (!tabs.length) return { ok: false, error: "None of the ticked tabs are in this window.", skipped };
   const prev = await prevOf(tabs);
   const r = await moveIntoGroup(tabs, { groupId, title, color, windowId });
   await saveUndo(prev, r.name);
+  if (query && query.trim()) await saveRule(r.name, color, r.groupId, query.trim());
   return { ok: true, groupId: r.groupId, count: tabs.length, skipped, created: r.created };
 }
 
@@ -550,6 +560,22 @@ async function snapshotGroup(groupId) {
   await chrome.storage.local.set({ profiles: TL.pruneProfiles(profiles, Date.now()) });
 }
 
+// The words a group was made with become a rule for sorting new tabs into it.
+const MAX_RULES = 10;
+async function saveRule(name, color, groupId, rule) {
+  const s = await getSettings();
+  if (!s.suggestEnabled || isInbox({ title: name }, s)) return;
+  await profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    const key = name.trim().toLowerCase();
+    let p = profiles.find((x) => x.name.trim().toLowerCase() === key);
+    // new profile with no words yet: the group's snapshot fills them in a few seconds later
+    if (!p) p = TL.upsertProfile(profiles, { name, color, groupId, source: "tablens", snap: { terms: {}, domains: {} }, now: Date.now() });
+    p.rules = [rule, ...(p.rules || []).filter((x) => x !== rule)].slice(0, MAX_RULES);
+    await chrome.storage.local.set({ profiles });
+  });
+}
+
 // ---------------------------------------------------------------- suggestions
 const PALETTE = ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey"];
 
@@ -566,8 +592,9 @@ async function getSuggestions({ windowId }) {
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   const { dismissed = [] } = await chrome.storage.session.get("dismissed");
   const openGroups = groups.filter((g) => !inboxIds.has(g.id) && (g.title || "").trim());
+  const ruled = profiles.some((p) => p.rules && p.rules.length) ? TL.ruleMatches(await buildDocs(loose), profiles, s.synonyms) : null;
   const list = TL.suggest({
-    loose, vectors, profiles, openGroups,
+    loose, vectors, profiles, openGroups, ruled,
     dismissed: new Set(dismissed),
     surface: TL.surfaceMap(loose.map((t) => t.title)),
     now: Date.now(),
@@ -629,7 +656,7 @@ async function listProfiles() {
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   return profiles
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-    .map((p) => ({ id: p.id, name: p.name, color: p.color, timesSeen: p.timesSeen, lastSeenAt: p.lastSeenAt, sites: Object.keys(p.domains).slice(0, 3) }));
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, timesSeen: p.timesSeen, lastSeenAt: p.lastSeenAt, sites: Object.keys(p.domains).slice(0, 3), rules: p.rules || [] }));
 }
 // Every group the current tab can be added to: open in this window first, then
 // remembered ones that aren't open (adding to those brings the group back).
@@ -660,6 +687,18 @@ async function recolorProfile({ id, color }) {
     return { ok: true };
   });
 }
+// Rules edited by hand in Settings replace the saved ones.
+async function setRules({ id, rules }) {
+  const clean = [...new Set((Array.isArray(rules) ? rules : []).map((r) => String(r).trim().slice(0, 200)).filter(Boolean))].slice(0, MAX_RULES);
+  return profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    const p = profiles.find((x) => x.id === id);
+    if (!p) return { ok: false, error: "That group has been forgotten." };
+    p.rules = clean;
+    await chrome.storage.local.set({ profiles });
+    return { ok: true, rules: clean };
+  });
+}
 async function forgetProfile({ id }) {
   return profileQueue(async () => {
     const { profiles = [] } = await chrome.storage.local.get("profiles");
@@ -686,6 +725,7 @@ const handlers = {
   groups: (m) => listGroups(m),
   forgetProfile: (m) => forgetProfile(m),
   recolorProfile: (m) => recolorProfile(m),
+  setRules: (m) => setRules(m),
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

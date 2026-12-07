@@ -151,6 +151,29 @@
     return (0.65 * cosine(vec, p.terms) + 0.35 * domainSim(p, host)) * recency(p, now) * feedback(p);
   }
 
+  // ---------- rules ----------
+
+  /**
+   * Tabs that follow a remembered group's own search terms (saved when the
+   * group was made from the Group view). A tab follows a rule when every part
+   * matches, at least once outside the page text or 3+ times in it, so a word
+   * in a page footer isn't enough. First matching profile wins.
+   * @returns {Object<number,{p:object, rule:string}>} tabId -> profile and rule
+   */
+  function ruleMatches(docs, profiles, synonyms) {
+    const out = Object.create(null);
+    for (const p of profiles) {
+      for (const rule of p.rules || []) {
+        for (const r of TL.scoreDocs(TL.parseQuery(rule, synonyms), docs)) {
+          const w = r.why;
+          const strong = r.total === 0 || w.title || w.url || w.meta || w.headings || w.body >= 3;
+          if (!out[r.id] && r.matched === r.total && strong) out[r.id] = { p, rule };
+        }
+      }
+    }
+    return out;
+  }
+
   // ---------- suggestions ----------
 
   /**
@@ -161,16 +184,25 @@
    * @param {{id,title,color}[]} a.openGroups groups open in this window (not Unsorted)
    * @param {Set<string>} a.dismissed       "profileId:tabId" and "cluster:ids" keys
    * @param {Object<string,string>} a.surface stem -> readable word
+   * @param {Object<number,{p,rule}>} [a.ruled] from ruleMatches; beats similarity
    * @param {number} a.now
    */
-  function suggest({ loose, vectors, profiles, openGroups, dismissed, surface, now }) {
+  function suggest({ loose, vectors, profiles, openGroups, dismissed, surface, ruled, now }) {
     dismissed = dismissed || new Set();
     surface = surface || {};
     const openByName = new Map(openGroups.map((g) => [(g.title || "").trim().toLowerCase(), g]));
     const byProfile = new Map();
     const leftover = [];
+    const add = (p, tab, rule) => {
+      if (!byProfile.has(p.id)) byProfile.set(p.id, { p, tabs: [], rules: new Set() });
+      const e = byProfile.get(p.id);
+      e.tabs.push(tab);
+      if (rule) e.rules.add(rule);
+    };
 
     for (const tab of loose) {
+      const hit = ruled && ruled[tab.id];
+      if (hit && !dismissed.has(hit.p.id + ":" + tab.id)) { add(hit.p, tab, hit.rule); continue; }
       const vec = vectors[tab.id];
       if (!vec) { leftover.push(tab); continue; }
       const host = hostOf(tab.url);
@@ -181,16 +213,14 @@
         if (!best || s > best.s) { second = best ? best.s : 0; best = { p, s }; }
         else if (s > second) second = s;
       }
-      if (best && best.s >= SUGGEST.minScore && best.s - second >= SUGGEST.minMargin) {
-        if (!byProfile.has(best.p.id)) byProfile.set(best.p.id, { p: best.p, tabs: [] });
-        byProfile.get(best.p.id).tabs.push(tab);
-      } else leftover.push(tab);
+      if (best && best.s >= SUGGEST.minScore && best.s - second >= SUGGEST.minMargin) add(best.p, tab);
+      else leftover.push(tab);
     }
 
     const out = [];
-    for (const { p, tabs } of byProfile.values()) {
+    for (const { p, tabs, rules } of byProfile.values()) {
       const open = openByName.get(p.name.toLowerCase());
-      if (!open && tabs.length < 2) { leftover.push(...tabs); continue; }
+      if (!open && tabs.length < 2 && !rules.size) { leftover.push(...tabs); continue; } // a rule is the user's own word: 1 tab is enough
       out.push({
         id: (open ? "add:" : "bring:") + p.id,
         kind: open ? "add" : "bring",
@@ -200,7 +230,7 @@
         groupId: open ? open.id : null,
         lastSeenAt: p.lastSeenAt,
         tabs,
-        reasons: reasonsFor(tabs, vectors, p, surface),
+        reasons: [...[...rules].map((r) => "Matches your rule “" + r + "”"), ...reasonsFor(tabs, vectors, p, surface)],
       });
     }
 
@@ -284,5 +314,5 @@
     return out;
   }
 
-  Object.assign(TL, { SUGGEST, idfFor, vectorFor, cosine, snapshot, upsertProfile, pruneProfiles, suggest, surfaceMap, hostOf });
+  Object.assign(TL, { SUGGEST, idfFor, vectorFor, cosine, snapshot, upsertProfile, pruneProfiles, suggest, surfaceMap, hostOf, ruleMatches });
 })(typeof globalThis !== "undefined" ? globalThis : self);

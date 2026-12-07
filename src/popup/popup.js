@@ -206,7 +206,7 @@
     const tabIds = selectedTabIds();
     if (!tabIds.length) return;
     const title = $("g-name").value.trim() || $("g-query").value.trim();
-    const r = await send({ type: "group", tabIds, title, color: gColor, windowId });
+    const r = await send({ type: "group", tabIds, title, color: gColor, windowId, query: $("g-query").value });
     if (!r || !r.ok) return status("g-status", (r && r.error) || "Couldn't group these tabs. Try again.", true);
     let msg = r.created ? "Grouped " + plural(r.count, "tab") + " as “" + title + "”." : "Added " + plural(r.count, "tab") + " to “" + title + "”.";
     if (r.skipped) msg += " " + r.skipped + " in other windows were left out.";
@@ -316,7 +316,6 @@
     let summary = "";
     if (q && results.length) summary = (total ? plural(total, "match") + " in " : "Found in ") + plural(results.length, "tab");
     else if (q && progress && progress.done) summary = "No matches";
-    if (progress && !progress.done && progress.total) summary = "Searching " + progress.searched + " of " + progress.total + " tabs";
     $("f-summary").textContent = summary;
 
     const inWindow = results.filter((r) => r.windowId === windowId).length;
@@ -330,7 +329,7 @@
     port.onMessage.addListener((m) => {
       if (m.id !== fSeq) return;
       if (m.type === "result") { fResults.set(m.result.tabId, m.result); renderFind({ done: false }); }
-      else if (m.type === "progress") renderFind({ done: false, searched: m.searched, total: m.total });
+      else if (m.type === "progress") $("f-summary").textContent = "Searching " + m.searched + " of " + m.total + " tabs";
       else if (m.type === "done") {
         if (m.error) status("f-status", m.error, true);
         renderFind({ done: true });
@@ -567,9 +566,8 @@
     ul.textContent = "";
     for (const p of list) {
       const li = el("li");
-      const days = Math.floor((Date.now() - p.lastSeenAt) / 864e5);
-      const when = days < 1 ? "today" : days === 1 ? "yesterday" : days + " days ago";
-      const meta = el("span", "meta2", "Used " + (p.timesSeen === 1 ? "once" : p.timesSeen + " times") + ", last " + when + (p.sites.length ? ". " + p.sites.join(", ") : ""));
+      const meta = el("span", "meta2", "Used " + (p.timesSeen === 1 ? "once" : p.timesSeen + " times") + ", last " + ago(p.lastSeenAt) + (p.sites.length ? ". " + p.sites.join(", ") : ""));
+      meta.title = meta.textContent; // the line is cut to fit; hover shows all of it
       const forget = el("button", "textbtn", "Forget");
       forget.addEventListener("click", async () => { await send({ type: "forgetProfile", id: p.id }); renderProfiles(); });
       const pick = el("select");
@@ -584,7 +582,16 @@
         const r = await send({ type: "recolorProfile", id: p.id, color: pick.value });
         if (r && r.ok) renderProfiles();
       });
-      li.append(label(p.name, p.color), meta, pick, forget);
+      const rules = el("textarea", "rules");
+      rules.value = p.rules.join("\n");
+      rules.placeholder = 'Rules, one per line. e.g. "amazon prime"|netflix|youtube';
+      rules.spellcheck = false;
+      rules.setAttribute("aria-label", "Rules for " + p.name + ", one per line");
+      rules.addEventListener("change", async () => {
+        const r = await send({ type: "setRules", id: p.id, rules: rules.value.split("\n") });
+        if (r && r.ok) rules.value = r.rules.join("\n");
+      });
+      li.append(label(p.name, p.color), meta, pick, forget, rules);
       ul.appendChild(li);
     }
     $("s-profiles-empty").hidden = list.length > 0;

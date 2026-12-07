@@ -162,11 +162,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await msg({ type: "group", tabIds: [wId], groupId: target.groupId, title: target.name, color: target.color, windowId });
   check("a tab can be added to an open group", (await sw.evaluate((id) => chrome.tabs.get(id).then((t) => t.groupId), wId)) === target.groupId);
 
+  // 9c. the words a group is made with become a rule for new loose tabs
+  await msg({ type: "group", tabIds: [wId], title: "Weather", color: "cyan", windowId, query: "weather|forecast" });
+  await sleep(500);
+  check("grouping with words saves them as a rule", ((await msg({ type: "profiles" })).find((p) => p.name === "Weather") || { rules: [] }).rules[0] === "weather|forecast");
+  const rainy = await open(url("weather", "weather.html") + "?rain");
+  await sleep(1200);
+  const ruleSugg = (await msg({ type: "suggest", windowId })).suggestions.find((x) => x.name === "Weather");
+  check("a new tab that follows the rule is suggested for that group", !!ruleSugg && ruleSugg.kind === "add" && /Matches your rule/.test(ruleSugg.reasons[0]), JSON.stringify(ruleSugg && ruleSugg.reasons));
+  await rainy.close();
+  const wp = (await msg({ type: "profiles" })).find((p) => p.name === "Weather");
+  const RULE = '"weather today"|netflix';
+  const edited = await msg({ type: "setRules", id: wp.id, rules: [RULE, " ", RULE] });
+  check("edited rules are saved, trimmed and de-duplicated", edited.ok && edited.rules.length === 1 && edited.rules[0] === RULE, JSON.stringify(edited));
+  const sunny = await open(url("weather", "weather.html") + "?sun");
+  await sleep(1200);
+  const editedSugg = (await msg({ type: "suggest", windowId })).suggestions.find((x) => x.name === "Weather");
+  check("the edited rule (a phrase as an alternative) is used for suggestions", !!editedSugg && editedSugg.reasons[0] === "Matches your rule “" + RULE + "”", JSON.stringify(editedSugg && editedSugg.reasons));
+  await sunny.close();
+
   // 10. settings lists remembered groups; turning Unsorted off stops filing
   await popup.click("#settings-btn");
   await popup.waitForSelector("#s-profiles li");
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-settings-p2.png") });
   check("settings list remembered groups", (await popup.$$("#s-profiles li")).length >= 2);
+  check("settings show each group's rules for editing", (await popup.$$eval("#s-profiles .rules", (t) => t.map((x) => x.value))).includes(RULE));
   const tripP = (await msg({ type: "profiles" })).find((p) => p.name === "Trip");
   await msg({ type: "recolorProfile", id: tripP.id, color: "green" });
   const tripNow = (await msg({ type: "profiles" })).find((p) => p.name === "Trip");

@@ -1,5 +1,6 @@
 // TabLens: query parser for grouping.
-// Syntax: a b (AND), a|b (OR), -a (exclude), "a b" (phrase), site:x (domain filter)
+// Syntax: a b (AND), a|b (OR), -a (exclude), "a b" (phrase), site:x (domain filter).
+// Phrases can be alternatives too: "amazon prime"|netflix
 (function (g) {
   const TL = (g.TL = g.TL || {});
 
@@ -14,36 +15,28 @@
     if (!input || !input.trim()) return q;
     synonyms = synonyms || {};
     const labelParts = [];
-    const re = /(-?)"([^"]*)"?|(\S+)/g;
+    // a token is a run of non-space characters and "quoted phrases"; it is split on | outside quotes
+    const re = /(-?)((?:"[^"]*"?|[^\s"])+)/g;
     let m;
     while ((m = re.exec(input))) {
-      if (m[2] !== undefined) {
-        // quoted phrase
-        const phrase = m[2].trim();
-        const t = TL.terms(phrase);
-        if (!t.length) continue;
-        if (m[1] === "-") q.excludes.push(...t);
-        else {
-          q.clauses.push({ alts: [{ terms: t, phrase: phrase.toLowerCase().replace(/\s+/g, " "), label: phrase }] });
-          labelParts.push(phrase);
-        }
-        continue;
-      }
-      const tok = m[3];
-      if (/^site:/i.test(tok)) {
+      const tok = m[2];
+      if (!m[1] && /^site:/i.test(tok)) {
         const host = tok.slice(5).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
         if (host) q.sites.push(host);
         continue;
       }
-      if (tok.length > 1 && tok[0] === "-") {
-        q.excludes.push(...TL.terms(tok.slice(1)));
+      const parts = tok.match(/"[^"]*"?|[^|"]+/g) || [];
+      if (m[1]) {
+        for (const part of parts) q.excludes.push(...TL.terms(part));
         continue;
       }
       const alts = [];
-      for (const part of tok.split("|")) {
-        if (!part) continue;
+      for (const raw of parts) {
+        const quoted = raw[0] === '"';
+        const part = raw.replace(/"/g, "").trim();
         const t = TL.terms(part);
-        if (t.length) alts.push({ terms: t, phrase: null, label: part });
+        if (t.length) alts.push({ terms: t, phrase: quoted ? part.toLowerCase().replace(/\s+/g, " ") : null, label: part });
+        if (quoted) continue;
         for (const syn of synonyms[part.toLowerCase()] || []) {
           const st = TL.terms(syn);
           if (st.length) alts.push({ terms: st, phrase: st.length > 1 ? syn.toLowerCase() : null, label: syn });
@@ -51,7 +44,7 @@
       }
       if (alts.length) {
         q.clauses.push({ alts });
-        labelParts.push(tok.replace(/\|/g, " / "));
+        labelParts.push(alts.length === 1 ? alts[0].label : tok.replace(/"/g, "").replace(/\|/g, " / "));
       }
     }
     q.label = labelParts.join(" ").slice(0, 40);

@@ -58,6 +58,13 @@ test("AND / OR / exclude / phrase / site", () => {
   assert.deepStrictEqual([...q.sites], ["github.com"]);
   assert.strictEqual(q.empty, false);
 });
+test("a quoted phrase can be one of several alternatives", () => {
+  const q = TL.parseQuery('"amazon prime"|netflix|youtube -"live news"');
+  assert.strictEqual(q.clauses.length, 1);
+  assert.deepStrictEqual(q.clauses[0].alts.map((a) => a.phrase), ["amazon prime", null, null]);
+  assert.deepStrictEqual([...q.excludes], ["live", "new"]);
+  assert.strictEqual(q.label, "amazon prime / netflix / youtube");
+});
 test("stopword-only query is empty", () => {
   assert.strictEqual(TL.parseQuery("the and").empty, true);
 });
@@ -108,6 +115,11 @@ test("site filter", () => {
 test("fuzzy typo still matches", () => {
   const ids = TL.scoreDocs(TL.parseQuery("cleanpu"), docs).map((x) => x.id);
   assert.ok(ids.includes(1) && ids.includes(6), ids.join(","));
+});
+test("match counts come from the winning synonym only", () => {
+  const d = (id, body) => ({ id, fields: { title: {}, url: {}, meta: {}, headings: {}, body }, len: 12, host: "x" });
+  const r = TL.scoreDocs(TL.parseQuery("js", { js: ["javascript"] }), [d(1, { js: 2, javascript: 10 }), d(2, { foo: 5 })]);
+  assert.strictEqual(r[0].why.body, 10);
 });
 test("AND penalises missing clause", () => {
   const r = TL.scoreDocs(TL.parseQuery("react cleanup"), docs);

@@ -146,5 +146,22 @@ test("no profiles: only clear clusters, weakly related tabs stay put", () => {
   // flights + hotels share only "goa": memory of a past Trip group is what links them
   assert.ok(!s.some((x) => x.tabs.some((t) => t.id === newFlight.id)));
 });
+test("rules: every part must match, not just once in page text, and excludes apply", () => {
+  const job = tab("Pilot jobs", "https://jobs.example.com/pilot", "flight crew jobs");
+  const footer = tab("Recipe blog", "https://food.example.com/pasta", "pasta sauce recipe. Book a flight");
+  const deal = tab("Goa deals", "https://deals.example.com/goa", "cheap hotel and hotel and hotel offers");
+  const p = { id: "p_r", name: "Travel", rules: ["flight|hotel -jobs"] };
+  const hits = TL.ruleMatches([newFlight, job, footer, deal].map((t) => t.doc), [p], {});
+  assert.deepStrictEqual(Object.keys(hits).map(Number).sort((a, b) => a - b), [newFlight.id, deal.id].sort((a, b) => a - b));
+});
+test("rules beat similarity, and one tab is enough to bring a group back", () => {
+  const p = { id: "p_r", name: "Travel", color: "cyan", lastSeenAt: NOW, accepted: 0, dismissed: 0, terms: {}, domains: {}, rules: ["flight"] };
+  const ruled = TL.ruleMatches([newFlight.doc], [p], {});
+  const s = TL.suggest({ loose: [newFlight], vectors: vecs, profiles: [...profiles, p], now: NOW, surface, openGroups: [], ruled });
+  assert.strictEqual(s.length, 1);
+  assert.strictEqual(s[0].name, "Travel");
+  assert.strictEqual(s[0].kind, "bring");
+  assert.ok(/Matches your rule “flight”/.test(s[0].reasons[0]), s[0].reasons.join(" | "));
+});
 
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);

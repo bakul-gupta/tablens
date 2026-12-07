@@ -95,7 +95,7 @@
       let matched = 0;
 
       for (const clause of query.clauses) {
-        let best = 0;
+        let best = 0, bestWhy = null;
         for (const alt of clause.alts) {
           if (alt.phrase && !(doc.rawLower || "").includes(alt.phrase)) continue;
           let s = 0;
@@ -111,11 +111,9 @@
           }
           // multi-word alternatives (e.g. "useEffect" -> use + effect) need every word
           if (alt.terms.length > 1 && !allFound && !alt.phrase) s *= 0.5;
-          if (s > best) {
-            best = s;
-            for (const f in altWhy) why[f] = (why[f] || 0) + altWhy[f];
-          }
+          if (s > best) { best = s; bestWhy = altWhy; }
         }
+        if (bestWhy) for (const f in bestWhy) why[f] = (why[f] || 0) + bestWhy[f];
         if (best > 0) matched++;
         total += best;
       }
