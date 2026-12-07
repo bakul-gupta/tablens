@@ -1,0 +1,677 @@
+// TabLens: background service worker (MV3, classic script).
+// Responsibilities: index page text, score tabs for a keyword, create/undo groups,
+// coordinate Find across tabs and reveal matches. Holds no state that matters
+// in memory: anything that must survive the worker sleeping goes to storage.
+importScripts("lib/stem.js", "lib/tokenize.js", "lib/query.js", "lib/bm25f.js", "lib/match.js", "lib/store.js", "lib/suggest.js");
+
+const TL = self.TL;
+
+const DEFAULT_SETTINGS = {
+  threshold: 35,
+  skipPinned: true,
+  respectManualGroups: true,
+  findScope: "all",
+  inboxEnabled: false, // Phase 2: send new loose tabs to an "Unsorted" group
+  inboxName: "Unsorted",
+  suggestEnabled: true, // Phase 2: remember groups and suggest where loose tabs go
+  synonyms: {
+    js: ["javascript"],
+    ts: ["typescript"],
+    py: ["python"],
+    ml: ["machine learning"],
+    ai: ["artificial intelligence"],
+    k8s: ["kubernetes"],
+    db: ["database"],
+  },
+};
+const PURGE_AGE_MS = 7 * 24 * 3600 * 1000;
+const EXTRACT_CONCURRENCY = 4;
+const FIND_CONCURRENCY = 6;
+const HIGHLIGHT_CSS =
+  "::highlight(tablens-all){background-color:#ffff00;color:#000}" +
+  "::highlight(tablens-active){background-color:#ff9632;color:#000}"; // Chrome's own find colours
+
+// ---------------------------------------------------------------- settings
+async function getSettings() {
+  const { settings } = await chrome.storage.sync.get("settings");
+  return Object.assign({}, DEFAULT_SETTINGS, settings || {});
+}
+async function setSettings(patch) {
+  const s = Object.assign(await getSettings(), patch);
+  await chrome.storage.sync.set({ settings: s });
+  updateBadge();
+  return s;
+}
+
+// ---------------------------------------------------------------- helpers
+function scriptable(tab) {
+  const u = tab.url || tab.pendingUrl || "";
+  if (!/^(https?|file):/.test(u)) return false;
+  if (/^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/.test(u)) return false;
+  return true;
+}
+function isLoaded(tab) {
+  return !tab.discarded && tab.status === "complete";
+}
+function withTimeout(p, ms, fallback) {
+  return Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
+}
+async function pool(items, limit, fn) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const item = items[i++];
+      try { await fn(item); } catch (e) { /* one bad tab never stops the rest */ }
+    }
+  });
+  await Promise.all(workers);
+}
+
+// ---------------------------------------------------------------- indexing
+async function extractTab(tab) {
+  if (!scriptable(tab) || !isLoaded(tab)) return null;
+  let res;
+  try {
+    [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content/extract.js"] });
+  } catch (e) {
+    return null; // restricted page, no permission, tab closed…
+  }
+  const page = res && res.result;
+  if (!page || !page.url) return null;
+  const rec = {
+    url: page.url,
+    tabId: tab.id,
+    fetchedAt: Date.now(),
+    title: page.title,
+    lang: page.lang,
+    meta: page.meta,
+    headings: page.headings,
+    text: page.text,
+    truncated: page.truncated,
+    fields: {
+      meta: TL.countTerms(TL.terms(page.meta)),
+      headings: TL.countTerms(TL.terms(page.headings)),
+      body: TL.countTerms(TL.terms(page.text)),
+    },
+  };
+  await TL.store.put(rec);
+  return rec;
+}
+
+const pendingTimers = new Map();
+const extractQueue = [];
+let extractRunning = 0;
+
+function scheduleExtract(tabId, delay) {
+  clearTimeout(pendingTimers.get(tabId));
+  pendingTimers.set(
+    tabId,
+    setTimeout(() => {
+      pendingTimers.delete(tabId);
+      if (!extractQueue.includes(tabId)) extractQueue.push(tabId);
+      drainQueue();
+    }, delay)
+  );
+}
+async function drainQueue() {
+  while (extractRunning < EXTRACT_CONCURRENCY && extractQueue.length) {
+    const tabId = extractQueue.shift();
+    extractRunning++;
+    chrome.tabs
+      .get(tabId)
+      .then((tab) => extractTab(tab))
+      .catch(() => null)
+      .finally(() => { extractRunning--; drainQueue(); });
+  }
+}
+
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status === "complete") { scheduleExtract(tabId, 400); maybeFile(tab); }
+  else if (info.url && tab.status === "complete") scheduleExtract(tabId, 1500); // SPA navigation
+  if ("groupId" in info) { scheduleSnapshot(info.groupId); updateBadge(); }
+});
+
+async function indexAllOpenTabs() {
+  const tabs = await chrome.tabs.query({});
+  tabs.filter((t) => scriptable(t) && isLoaded(t)).forEach((t, i) => scheduleExtract(t.id, 200 + i * 50));
+  TL.store.purge(tabs.map((t) => t.url), PURGE_AGE_MS).catch(() => {});
+}
+chrome.runtime.onInstalled.addListener(indexAllOpenTabs);
+chrome.runtime.onStartup.addListener(indexAllOpenTabs);
+
+// ---------------------------------------------------------------- scoring docs
+// Body/meta/heading term counts are precomputed at index time, so building docs
+// per keystroke is only a few IndexedDB reads plus title/URL tokenizing.
+
+async function buildDocs(tabs) {
+  const recs = await TL.store.getMany(tabs.map((t) => t.url));
+  // index loaded tabs we haven't seen yet (first run, or tab loaded before install)
+  const missing = tabs.filter((t) => !recs[t.url] && scriptable(t) && isLoaded(t));
+  await Promise.all(
+    missing.map(async (t) => {
+      const r = await withTimeout(extractTab(t), 1500, null);
+      if (r) recs[t.url] = r;
+    })
+  );
+  return tabs.map((tab) => {
+    const rec = recs[tab.url] || null;
+    const titleTf = TL.countTerms(TL.terms(tab.title));
+    const urlTf = TL.countTerms(TL.urlTerms(tab.url));
+    const fields = {
+      title: titleTf,
+      url: urlTf,
+      meta: rec ? rec.fields.meta : {},
+      headings: rec ? rec.fields.headings : {},
+      body: rec ? rec.fields.body : {},
+    };
+    let len = 0;
+    for (const f of TL.FIELDS) for (const k in fields[f]) len += fields[f][k];
+    let host = "";
+    try { host = new URL(tab.url).hostname; } catch (e) {}
+    let raw = null;
+    return {
+      id: tab.id,
+      openerId: tab.openerTabId,
+      fields,
+      len,
+      host,
+      hasContent: !!rec,
+      get rawLower() {
+        if (raw === null) raw = [tab.title, tab.url, rec && rec.meta, rec && rec.headings, rec && rec.text].filter(Boolean).join(" \n").toLowerCase().replace(/\s+/g, " ");
+        return raw;
+      },
+    };
+  });
+}
+
+async function preview({ query, windowId }) {
+  const settings = await getSettings();
+  let tabs = await chrome.tabs.query({ windowId });
+  if (settings.skipPinned) tabs = tabs.filter((t) => !t.pinned);
+  const q = TL.parseQuery(query, settings.synonyms);
+  if (q.empty) return { items: [], label: "", tabCount: tabs.length };
+  const docs = await buildDocs(tabs);
+  const scored = TL.scoreDocs(q, docs, { threshold: settings.threshold });
+  const groups = await chrome.tabGroups.query({ windowId });
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const tabById = new Map(tabs.map((t) => [t.id, t]));
+  const docById = new Map(docs.map((d) => [d.id, d]));
+  const items = scored.map((r) => {
+    const t = tabById.get(r.id);
+    const g = groupById.get(t.groupId);
+    return {
+      tabId: t.id,
+      title: t.title,
+      url: t.url,
+      norm: r.norm,
+      why: r.why,
+      matched: r.matched,
+      total: r.total,
+      opener: !!r.opener,
+      partial: !docById.get(r.id).hasContent,
+      discarded: !!t.discarded,
+      groupId: t.groupId,
+      groupTitle: g ? g.title || "(unnamed group)" : null,
+      groupColor: g ? g.color : null,
+      inInbox: !!g && isInbox(g, settings),
+    };
+  });
+  return { items, label: q.label, tabCount: tabs.length };
+}
+
+// ---------------------------------------------------------------- grouping + undo
+// Tabs that still exist, are in this window and aren't pinned.
+async function liveTabs(tabIds, windowId) {
+  const tabs = await Promise.all(tabIds.map((id) => chrome.tabs.get(id).catch(() => null)));
+  return tabs.filter((t) => t && t.windowId === windowId && !t.pinned);
+}
+
+// Where each tab was before a move, including its group's name, so Undo can
+// rebuild a group that disappeared because all its tabs were moved out.
+async function prevOf(tabs) {
+  const groups = new Map();
+  for (const t of tabs) if (t.groupId !== -1 && !groups.has(t.groupId)) groups.set(t.groupId, await chrome.tabGroups.get(t.groupId).catch(() => null));
+  return tabs.map((t) => {
+    const g = groups.get(t.groupId);
+    return { tabId: t.id, groupId: t.groupId, index: t.index, groupTitle: g ? g.title : "", groupColor: g ? g.color : "" };
+  });
+}
+
+// Put tabs in one group: the given group id, else a same-named group in the window, else a new one.
+async function moveIntoGroup(tabs, { groupId, title, color, windowId }) {
+  const name = (title || "").trim() || "TabLens";
+  let target = groupId != null ? await chrome.tabGroups.get(groupId).catch(() => null) : null;
+  if (target && target.windowId !== windowId) target = null;
+  const byId = !!target;
+  if (!target) target = (await chrome.tabGroups.query({ windowId })).find((g) => (g.title || "").trim().toLowerCase() === name.toLowerCase());
+  const ids = tabs.map((t) => t.id);
+  if (target) {
+    const gid = await chrome.tabs.group({ groupId: target.id, tabIds: ids });
+    if (!byId && color && color !== target.color) await chrome.tabGroups.update(gid, { color });
+    return { groupId: gid, created: false, name: target.title || name };
+  }
+  const gid = await chrome.tabs.group({ tabIds: ids, createProperties: { windowId } });
+  await chrome.tabGroups.update(gid, { title: name, color: color || "blue", collapsed: false });
+  return { groupId: gid, created: true, name };
+}
+
+async function saveUndo(prev, title) {
+  await chrome.storage.session.set({ lastAction: { at: Date.now(), title, prev } });
+}
+
+async function groupTabs({ tabIds, title, color, windowId }) {
+  const tabs = await liveTabs(tabIds, windowId);
+  const skipped = tabIds.length - tabs.length;
+  if (!tabs.length) return { ok: false, error: "None of the ticked tabs are in this window.", skipped };
+  const prev = await prevOf(tabs);
+  const r = await moveIntoGroup(tabs, { title, color, windowId });
+  await saveUndo(prev, r.name);
+  return { ok: true, groupId: r.groupId, count: tabs.length, skipped, created: r.created };
+}
+
+async function undoLast() {
+  const { lastAction } = await chrome.storage.session.get("lastAction");
+  if (!lastAction) return { ok: false, error: "Nothing to undo." };
+  const prev = lastAction.prev;
+  const alive = [];
+  for (const p of prev) {
+    const t = await chrome.tabs.get(p.tabId).catch(() => null);
+    if (t) alive.push(p);
+  }
+  if (!alive.length) {
+    await chrome.storage.session.remove("lastAction");
+    return { ok: false, error: "Those tabs have been closed, so there is nothing to undo." };
+  }
+  // 1) take everything out, 2) restore original positions, 3) restore original groups
+  await chrome.tabs.ungroup(alive.map((p) => p.tabId));
+  for (const p of [...alive].sort((a, b) => a.index - b.index)) {
+    await chrome.tabs.move(p.tabId, { index: p.index }).catch(() => {});
+  }
+  const byGroup = new Map();
+  for (const p of alive) if (p.groupId !== -1) {
+    if (!byGroup.has(p.groupId)) byGroup.set(p.groupId, []);
+    byGroup.get(p.groupId).push(p.tabId);
+  }
+  for (const [gid, ids] of byGroup) {
+    const exists = await chrome.tabGroups.get(gid).catch(() => null);
+    if (exists) await chrome.tabs.group({ groupId: gid, tabIds: ids }).catch(() => {});
+    else {
+      // the group vanished when its last tab moved out (e.g. Unsorted after "Sort all"): rebuild it
+      const p = alive.find((x) => x.groupId === gid);
+      const tabs = await liveTabs(ids, (await chrome.tabs.get(ids[0])).windowId);
+      if (p && p.groupTitle && tabs.length) await moveIntoGroup(tabs, { title: p.groupTitle, color: p.groupColor, windowId: tabs[0].windowId }).catch(() => {});
+    }
+  }
+  // moving can drop an ungrouped tab inside a neighbour's group; take it back out
+  const loose = alive.filter((p) => p.groupId === -1).map((p) => p.tabId);
+  const nowGrouped = [];
+  for (const id of loose) {
+    const t = await chrome.tabs.get(id).catch(() => null);
+    if (t && t.groupId !== -1) nowGrouped.push(id);
+  }
+  if (nowGrouped.length) await chrome.tabs.ungroup(nowGrouped).catch(() => {});
+  await chrome.storage.session.remove("lastAction");
+  return { ok: true, restored: alive.length };
+}
+
+// ---------------------------------------------------------------- find
+async function ensureFindScript(tabId) {
+  const [probe] = await chrome.scripting.executeScript({ target: { tabId }, func: () => !!window.__tablens });
+  if (!probe || !probe.result) {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["lib/match.js", "content/find.js"] });
+  }
+}
+
+async function findInTab(tab, query, opts, re) {
+  const base = {
+    tabId: tab.id,
+    windowId: tab.windowId,
+    title: tab.title,
+    url: tab.url,
+    lastAccessed: tab.lastAccessed || 0,
+    titleHits: TL.countIn(tab.title || "", re),
+    urlHits: TL.countIn(tab.url || "", re),
+    count: 0,
+    snippets: [],
+    capped: false,
+    source: "title-url",
+    reason: null,
+  };
+  if (scriptable(tab) && isLoaded(tab)) {
+    try {
+      await ensureFindScript(tab.id);
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: (q, o) => window.__tablens.scan(q, o),
+        args: [query, opts],
+      });
+      const r = res && res.result;
+      if (r && !r.error) return Object.assign(base, { count: r.count, snippets: r.snippets, capped: r.capped, source: "live" });
+    } catch (e) {
+      base.reason = "can't read page";
+    }
+  }
+  const rec = await TL.store.get(tab.url);
+  if (rec && rec.text) {
+    const { ranges, capped } = TL.findAll(rec.text, re, TL.MAX_PER_TEXT);
+    return Object.assign(base, {
+      count: ranges.length,
+      capped,
+      snippets: ranges.slice(0, 3).map((r, i) => Object.assign({ index: i }, TL.snippet(rec.text, r.start, r.end))),
+      source: "cache",
+      cachedAt: rec.fetchedAt,
+    });
+  }
+  if (!scriptable(tab)) base.reason = "can't read page";
+  else if (!isLoaded(tab)) base.reason = "not loaded yet";
+  return base;
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "find") return;
+  let current = 0;
+  let alive = true;
+  port.onDisconnect.addListener(() => { alive = false; });
+  port.onMessage.addListener(async (msg) => {
+    if (msg.type !== "find") return;
+    const id = (current = msg.id);
+    const post = (m) => { if (alive && id === current) port.postMessage(Object.assign({ id }, m)); };
+    const { re, error } = TL.buildMatcher(msg.query, msg.opts);
+    if (!re) return post({ type: "done", error, searched: 0, total: 0, matchedTabs: 0 });
+    const tabs = await chrome.tabs.query(msg.scope === "window" ? { windowId: msg.windowId } : {});
+    let searched = 0, matchedTabs = 0;
+    await pool(tabs, FIND_CONCURRENCY, async (tab) => {
+      if (id !== current || !alive) return;
+      const r = await withTimeout(findInTab(tab, msg.query, msg.opts, re), 3000, null);
+      searched++;
+      if (r && r.count + r.titleHits + r.urlHits > 0) { matchedTabs++; post({ type: "result", result: r }); }
+      post({ type: "progress", searched, total: tabs.length });
+    });
+    post({ type: "done", searched, total: tabs.length, matchedTabs });
+  });
+});
+
+function waitForComplete(tabId, ms) {
+  return new Promise((resolve) => {
+    const done = (ok) => { chrome.tabs.onUpdated.removeListener(l); clearTimeout(t); resolve(ok); };
+    const l = (id, info) => { if (id === tabId && info.status === "complete") done(true); };
+    const t = setTimeout(() => done(false), ms);
+    chrome.tabs.onUpdated.addListener(l);
+    chrome.tabs.get(tabId).then((tab) => { if (tab.status === "complete" && !tab.discarded) done(true); }).catch(() => done(false));
+  });
+}
+
+async function reveal({ tabId, index, query, opts, order }) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return { ok: false, error: "That tab was closed. Search again to refresh the list." };
+  if (order) await chrome.storage.session.set({ lastFind: { query, opts, order } });
+  await chrome.windows.update(tab.windowId, { focused: true });
+  await chrome.tabs.update(tabId, { active: true });
+  if (!scriptable(tab)) return { ok: true, count: 0, note: "Chrome doesn't let extensions read this page, so it matched on title or address only." };
+  if (tab.discarded || tab.status !== "complete") await waitForComplete(tabId, 15000); // activating reloads sleeping tabs
+  try {
+    await chrome.scripting.insertCSS({ target: { tabId }, css: HIGHLIGHT_CSS });
+    await ensureFindScript(tabId);
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (q, o, i) => window.__tablens.reveal(q, o, i),
+      args: [query, opts, index],
+    });
+    return Object.assign({ ok: true }, res && res.result);
+  } catch (e) {
+    return { ok: false, error: "Opened the tab, but Chrome blocked highlighting on this page." };
+  }
+}
+
+// Called from the in-page bar: move to the next/previous tab in the last result list.
+async function stepTab(fromTabId, dir) {
+  const { lastFind } = await chrome.storage.session.get("lastFind");
+  if (!lastFind || !lastFind.order || !lastFind.order.length) return { ok: false };
+  const order = lastFind.order;
+  let pos = order.indexOf(fromTabId);
+  if (order.length === 1 && pos === 0) return reveal({ tabId: fromTabId, index: dir > 0 ? 0 : -1, query: lastFind.query, opts: lastFind.opts });
+  chrome.scripting.executeScript({ target: { tabId: fromTabId }, func: () => window.__tablens && window.__tablens.clear() }).catch(() => {});
+  for (let tries = 0; tries < order.length; tries++) {
+    pos = (pos + dir + order.length) % order.length;
+    const r = await reveal({ tabId: order[pos], index: dir > 0 ? 0 : -1, query: lastFind.query, opts: lastFind.opts });
+    if (r.ok && r.count > 0) return r;
+  }
+  return { ok: false };
+}
+
+// ================================================================ Phase 2
+function isInbox(group, settings) {
+  return (group.title || "").trim().toLowerCase() === settings.inboxName.trim().toLowerCase();
+}
+const isWebUrl = (u) => /^(https?|file):/.test(u || "");
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+// one-at-a-time queues, so concurrent events never race on the same data
+function queue() {
+  let chain = Promise.resolve();
+  return (fn) => (chain = chain.then(fn, fn).catch(() => {}));
+}
+const inboxQueue = queue();
+const profileQueue = queue();
+
+// ---------------------------------------------------------------- Unsorted inbox
+// A new tab is marked "pending" when created and filed once it has loaded a
+// real page, so a blank New Tab never jumps while the user types the address.
+const RESTORE_GRACE_MS = 20000;
+
+chrome.runtime.onStartup.addListener(() => chrome.storage.session.set({ startedAt: Date.now() }));
+
+chrome.tabs.onCreated.addListener(async (tab) => {
+  const s = await getSettings();
+  if (!s.inboxEnabled || tab.pinned || tab.incognito) return;
+  const { startedAt = 0 } = await chrome.storage.session.get("startedAt");
+  if (Date.now() - startedAt < RESTORE_GRACE_MS) return; // session restore: Chrome rebuilds groups itself
+  const win = await chrome.windows.get(tab.windowId).catch(() => null);
+  if (!win || win.type !== "normal") return; // popups, apps, picture-in-picture
+  await chrome.storage.session.set({ ["pending:" + tab.id]: Date.now() });
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove("pending:" + tabId);
+  updateBadge();
+});
+
+async function maybeFile(tab) {
+  const key = "pending:" + tab.id;
+  const got = await chrome.storage.session.get(key);
+  if (!got[key] || !isWebUrl(tab.url)) return; // not new, or still on the New Tab page
+  await chrome.storage.session.remove(key); // only ever filed once: a tab the user moves later is never refiled
+  if (tab.groupId !== -1 || tab.pinned) return; // Chrome already grouped it (opened from a grouped tab)
+  const s = await getSettings();
+  if (!s.inboxEnabled) return;
+  inboxQueue(() => fileIntoInbox(tab.id, s));
+}
+
+async function fileIntoInbox(tabId, s) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.groupId !== -1 || tab.pinned) return;
+  const inbox = (await chrome.tabGroups.query({ windowId: tab.windowId })).find((g) => isInbox(g, s));
+  let gid;
+  if (inbox) gid = await chrome.tabs.group({ groupId: inbox.id, tabIds: [tab.id] });
+  else {
+    gid = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
+    await chrome.tabGroups.update(gid, { title: s.inboxName, color: "grey" });
+  }
+  await chrome.tabGroups.move(gid, { index: -1 }).catch(() => {}); // keep it at the right end
+  updateBadge();
+}
+
+// Badge: how many tabs are waiting in Unsorted, across windows.
+const updateBadge = debounce(async () => {
+  const s = await getSettings();
+  let n = 0;
+  if (s.inboxEnabled) {
+    for (const g of (await chrome.tabGroups.query({})).filter((g) => isInbox(g, s))) n += (await chrome.tabs.query({ groupId: g.id })).length;
+  }
+  await chrome.action.setBadgeBackgroundColor({ color: "#5f6368" });
+  await chrome.action.setBadgeText({ text: n ? String(n) : "" });
+}, 600);
+
+// ---------------------------------------------------------------- remembered groups
+// Any titled group with 2+ web tabs is summarised a few seconds after it changes.
+const snapTimers = new Map();
+function scheduleSnapshot(groupId) {
+  if (groupId == null || groupId === -1) return;
+  clearTimeout(snapTimers.get(groupId));
+  snapTimers.set(groupId, setTimeout(() => { snapTimers.delete(groupId); profileQueue(() => snapshotGroup(groupId)); }, 3000));
+}
+chrome.tabGroups.onCreated.addListener((g) => scheduleSnapshot(g.id));
+chrome.tabGroups.onUpdated.addListener((g) => scheduleSnapshot(g.id));
+
+async function vectorsFor(tabs) {
+  const all = (await chrome.tabs.query({})).filter((t) => isWebUrl(t.url) && !t.incognito);
+  const docs = await buildDocs(all);
+  const idf = TL.idfFor(docs);
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  const vectors = {};
+  for (const t of tabs) if (byId.has(t.id)) vectors[t.id] = TL.vectorFor(byId.get(t.id), idf);
+  return vectors;
+}
+
+async function snapshotGroup(groupId) {
+  const s = await getSettings();
+  if (!s.suggestEnabled) return;
+  const g = await chrome.tabGroups.get(groupId).catch(() => null);
+  if (!g || !(g.title || "").trim() || isInbox(g, s)) return; // untitled groups can't be brought back by name
+  const win = await chrome.windows.get(g.windowId).catch(() => null);
+  if (!win || win.incognito) return;
+  const members = (await chrome.tabs.query({ groupId })).filter((t) => isWebUrl(t.url));
+  if (members.length < 2) return;
+  const vectors = await vectorsFor(members);
+  const { profiles = [] } = await chrome.storage.local.get("profiles");
+  TL.upsertProfile(profiles, { name: g.title, color: g.color, groupId, snap: TL.snapshot(members, vectors), now: Date.now() });
+  await chrome.storage.local.set({ profiles: TL.pruneProfiles(profiles, Date.now()) });
+}
+
+// ---------------------------------------------------------------- suggestions
+const PALETTE = ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey"];
+
+async function getSuggestions({ windowId }) {
+  const s = await getSettings();
+  const tabs = await chrome.tabs.query({ windowId });
+  const groups = await chrome.tabGroups.query({ windowId });
+  const inboxIds = new Set(groups.filter((g) => isInbox(g, s)).map((g) => g.id));
+  const loose = tabs.filter((t) => !t.pinned && isWebUrl(t.url) && (t.groupId === -1 || inboxIds.has(t.groupId)));
+  const out = { inboxEnabled: s.inboxEnabled, suggestEnabled: s.suggestEnabled, looseCount: loose.length, suggestions: [] };
+  if (!s.suggestEnabled || !loose.length) return out;
+
+  const vectors = await vectorsFor(loose);
+  const { profiles = [] } = await chrome.storage.local.get("profiles");
+  const { dismissed = [] } = await chrome.storage.session.get("dismissed");
+  const openGroups = groups.filter((g) => !inboxIds.has(g.id) && (g.title || "").trim());
+  const list = TL.suggest({
+    loose, vectors, profiles, openGroups,
+    dismissed: new Set(dismissed),
+    surface: TL.surfaceMap(loose.map((t) => t.title)),
+    now: Date.now(),
+  });
+  const used = new Set(groups.map((g) => g.color));
+  out.suggestions = list.map((x) => ({
+    id: x.id, kind: x.kind, profileId: x.profileId, groupId: x.groupId, lastSeenAt: x.lastSeenAt || null,
+    name: x.name,
+    color: x.color || PALETTE.find((c) => !used.has(c) && c !== "grey") || "blue",
+    reasons: x.reasons,
+    tabs: x.tabs.map((t) => ({ tabId: t.id, title: t.title, url: t.url })),
+  }));
+  return out;
+}
+
+async function acceptSuggestions({ items, windowId }) {
+  const prev = [];
+  const seen = new Set();
+  const names = [];
+  const acceptedIds = [];
+  let moved = 0;
+  for (const it of items) {
+    const tabs = (await liveTabs(it.tabIds, windowId)).filter((t) => !seen.has(t.id));
+    if (!tabs.length) continue;
+    tabs.forEach((t) => seen.add(t.id));
+    prev.push(...(await prevOf(tabs)));
+    const r = await moveIntoGroup(tabs, { groupId: it.kind === "add" ? it.groupId : null, title: it.name, color: it.color, windowId });
+    moved += tabs.length;
+    names.push(r.name);
+    if (it.profileId) acceptedIds.push(it.profileId);
+  }
+  if (!prev.length) return { ok: false, error: "Those tabs have moved or closed. The list has been refreshed." };
+  await profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    for (const p of profiles) if (acceptedIds.includes(p.id)) p.accepted++;
+    await chrome.storage.local.set({ profiles });
+  });
+  await saveUndo(prev, names.join(", "));
+  return { ok: true, moved, names };
+}
+
+async function dismissSuggestion({ id, profileId, tabIds }) {
+  const { dismissed = [] } = await chrome.storage.session.get("dismissed");
+  if (profileId) dismissed.push(...tabIds.map((t) => profileId + ":" + t));
+  else dismissed.push(id);
+  await chrome.storage.session.set({ dismissed: dismissed.slice(-500) });
+  if (profileId) {
+    await profileQueue(async () => {
+      const { profiles = [] } = await chrome.storage.local.get("profiles");
+      const p = profiles.find((x) => x.id === profileId);
+      if (p) p.dismissed++;
+      await chrome.storage.local.set({ profiles });
+    });
+  }
+  return { ok: true };
+}
+
+async function listProfiles() {
+  const { profiles = [] } = await chrome.storage.local.get("profiles");
+  return profiles
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, timesSeen: p.timesSeen, lastSeenAt: p.lastSeenAt, sites: Object.keys(p.domains).slice(0, 3) }));
+}
+async function forgetProfile({ id }) {
+  return profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    await chrome.storage.local.set({ profiles: id ? profiles.filter((p) => p.id !== id) : [] });
+  }).then(() => ({ ok: true }));
+}
+
+// ---------------------------------------------------------------- messages + commands
+const handlers = {
+  getSettings: () => getSettings(),
+  setSettings: (m) => setSettings(m.patch),
+  preview: (m) => preview(m),
+  group: (m) => groupTabs(m),
+  undo: () => undoLast(),
+  getUndo: async () => (await chrome.storage.session.get("lastAction")).lastAction || null,
+  reveal: (m) => reveal(m),
+  "find-step-tab": (m, sender) => (sender.tab ? stepTab(sender.tab.id, m.dir) : { ok: false }),
+  stats: async () => ({ indexed: await TL.store.count() }),
+  clearIndex: async () => { await TL.store.clear(); return { ok: true }; },
+  suggest: (m) => getSuggestions(m),
+  acceptSuggestions: (m) => acceptSuggestions(m),
+  dismissSuggestion: (m) => dismissSuggestion(m),
+  profiles: () => listProfiles(),
+  forgetProfile: (m) => forgetProfile(m),
+};
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const h = handlers[msg && msg.type];
+  if (!h) return false;
+  Promise.resolve(h(msg, sender))
+    .then(sendResponse)
+    .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+  return true;
+});
+
+chrome.commands.onCommand.addListener(async (cmd) => {
+  if (cmd !== "open-find") return;
+  await chrome.storage.session.set({ openMode: "find" });
+  try {
+    await chrome.action.openPopup();
+  } catch (e) {
+    // older Chrome: the flag makes the next popup open on the Find tab
+  }
+});

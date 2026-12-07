@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>TabLens</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 20 20"><path d="M8.5 3a5.5 5.5 0 0 1 4.38 8.82l3.65 3.65-1.06 1.06-3.65-3.65A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" fill="currentColor"/></symbol>
+    <symbol id="i-more" viewBox="0 0 20 20"><circle cx="10" cy="4.5" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="15.5" r="1.6" fill="currentColor"/></symbol>
+    <symbol id="i-back" viewBox="0 0 20 20"><path d="M12.53 4.47 7 10l5.53 5.53-1.06 1.06L4.88 10l6.59-6.59 1.06 1.06Z" fill="currentColor"/></symbol>
+  </svg>
+
+  <header class="strip">
+    <nav class="tabs" role="tablist" aria-label="TabLens views">
+      <button role="tab" id="tab-sort" data-mode="sort" aria-selected="false">Sort<span id="sort-badge" class="tabcount"></span></button>
+      <button role="tab" id="tab-group" data-mode="group" aria-selected="true">Group tabs</button>
+      <button role="tab" id="tab-find" data-mode="find" aria-selected="false">Find in tabs</button>
+    </nav>
+    <button class="iconbtn" id="settings-btn" title="Settings" aria-label="Settings"><svg><use href="#i-more"/></svg></button>
+  </header>
+
+  <!-- ============ SORT (Phase 2) ============ -->
+  <section id="panel-sort" class="panel" role="tabpanel" aria-labelledby="tab-sort" hidden>
+    <div class="meta"><span id="o-count"></span></div>
+    <ul id="o-list" class="list sugg"></ul>
+    <div id="o-empty" class="empty"></div>
+    <footer class="dock" id="o-dock">
+      <span class="docknote" id="o-left"></span>
+      <button id="o-all" class="btn primary" disabled>Sort all</button>
+    </footer>
+    <p class="status"><span id="o-status"></span> <button id="o-undo" class="textbtn" hidden>Undo</button></p>
+  </section>
+
+  <!-- ============ GROUP ============ -->
+  <section id="panel-group" class="panel" role="tabpanel" aria-labelledby="tab-group">
+    <label class="field">
+      <svg class="field-icon"><use href="#i-search"/></svg>
+      <input id="g-query" type="search" autocomplete="off" spellcheck="false" placeholder="Type a topic, like react hooks" aria-label="Topic to group by" />
+    </label>
+    <div class="meta">
+      <span id="g-count"></span>
+      <label class="threshold" title="Tabs scoring below this are left unticked">
+        Minimum match
+        <input id="g-threshold" type="range" min="0" max="100" step="5" />
+        <output id="g-threshold-val"></output>
+      </label>
+    </div>
+    <ul id="g-list" class="list"></ul>
+    <div id="g-empty" class="empty">
+      <p>Type a topic to see every tab about it. TabLens checks titles, addresses, headings and the text on each page.</p>
+      <p class="hint">Use <kbd>flight|hotel</kbd> for either word, <kbd>-jobs</kbd> to leave tabs out, <kbd>"exact phrase"</kbd>, or <kbd>site:github.com</kbd>.</p>
+    </div>
+    <footer class="dock">
+      <div class="groupchip" id="g-chip">
+        <input id="g-name" type="text" maxlength="40" placeholder="Group name" aria-label="Group name" />
+      </div>
+      <div id="g-colors" class="swatches" role="radiogroup" aria-label="Group color"></div>
+      <button id="g-go" class="btn primary" disabled>Group</button>
+    </footer>
+    <p class="status" id="g-status-row"><span id="g-status"></span> <button id="g-undo" class="textbtn" hidden>Undo</button></p>
+  </section>
+
+  <!-- ============ FIND ============ -->
+  <section id="panel-find" class="panel" role="tabpanel" aria-labelledby="tab-find" hidden>
+    <div class="findrow">
+      <label class="field">
+        <svg class="field-icon"><use href="#i-search"/></svg>
+        <input id="f-query" type="search" autocomplete="off" spellcheck="false" placeholder="Find in all open tabs" aria-label="Text to find" />
+      </label>
+      <div class="toggles" role="group" aria-label="Find options">
+        <button class="toggle" id="f-case" aria-pressed="false" title="Match case">Aa</button>
+        <button class="toggle" id="f-word" aria-pressed="false" title="Whole word"><span class="u">ab</span></button>
+        <button class="toggle" id="f-regex" aria-pressed="false" title="Regular expression">.*</button>
+      </div>
+    </div>
+    <div class="meta">
+      <span id="f-summary"></span>
+      <select id="f-scope" aria-label="Where to search">
+        <option value="all">All windows</option>
+        <option value="window">This window</option>
+      </select>
+    </div>
+    <ul id="f-list" class="list"></ul>
+    <div id="f-empty" class="empty">
+      <p>Search the text of every open tab at once. Click a result to jump straight to it on the page.</p>
+      <p class="hint">Press <kbd>Enter</kbd> to open the first match. On the page, the find bar steps through the rest and <kbd>Esc</kbd> clears it.</p>
+    </div>
+    <footer class="dock" id="f-dock">
+      <button id="f-group" class="btn" disabled>Group these tabs</button>
+      <button id="f-copy" class="btn" disabled>Copy links</button>
+    </footer>
+    <p class="status"><span id="f-status"></span></p>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section id="panel-settings" class="panel settings" hidden>
+    <button id="s-back" class="backbtn"><svg><use href="#i-back"/></svg>Settings</button>
+    <label class="check"><input type="checkbox" id="s-pinned" /> Leave pinned tabs out of groups</label>
+    <label class="check"><input type="checkbox" id="s-manual" /> Don't tick tabs that are already in a group</label>
+    <label class="check"><input type="checkbox" id="s-inbox" /> Put new tabs that aren't in a group into “Unsorted”</label>
+    <label class="check"><input type="checkbox" id="s-suggest" /> Remember my groups and suggest where tabs go</label>
+    <div class="remembered">
+      <div class="remembered-head"><span>Remembered groups</span><button id="s-forget-all" class="textbtn" hidden>Forget all</button></div>
+      <ul id="s-profiles"></ul>
+      <p class="hint" id="s-profiles-empty">None yet. Groups you make with a name and 2 or more tabs show up here.</p>
+    </div>
+    <dl class="keys">
+      <dt>Open TabLens</dt><dd><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></dd>
+      <dt>Find in tabs</dt><dd><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></dd>
+    </dl>
+    <p class="hint">Change shortcuts at chrome://extensions/shortcuts</p>
+    <div class="indexrow">
+      <span id="s-stats"></span>
+      <button id="s-clear" class="btn">Clear saved page text</button>
+    </div>
+    <p class="hint">Page text is kept only in this browser. TabLens never sends anything over the network.</p>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

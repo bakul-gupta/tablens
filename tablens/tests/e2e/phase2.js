@@ -1,0 +1,173 @@
+// Phase 2 end-to-end test: Unsorted inbox, remembered groups, suggestions, Sort all, undo.
+// Run: CHROME_PATH=<Chrome for Testing> node tests/e2e/phase2.js
+// Fixture pages are served on *.localhost subdomains so each "site" has its own host.
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
+const path = require("path");
+const http = require("http");
+const fs = require("fs");
+const os = require("os");
+
+const EXT = path.resolve(__dirname, "..", "..");
+const SITE = path.join(__dirname, "site");
+const results = [];
+const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ? "  PASS " : "  FAIL ") + name + (extra ? ": " + extra : "")); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const server = http.createServer((req, res) => {
+    const f = path.join(SITE, req.url.split("?")[0]);
+    if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    fs.createReadStream(f).pipe(res);
+  }).listen(8766);
+  const url = (host, file) => `http://${host}.localhost:8766/${file}`;
+
+  const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "tablens-p2-")), {
+    executablePath: process.env.CHROME_PATH || undefined,
+    headless: true,
+    args: ["--headless=new", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, "--no-sandbox"],
+    viewport: { width: 1200, height: 900 },
+    deviceScaleFactor: 2,
+  });
+  let [sw] = ctx.serviceWorkers();
+  if (!sw) sw = await ctx.waitForEvent("serviceworker");
+  const extId = sw.url().split("/")[2];
+  const errors = [];
+  sw.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+
+  const popup = await ctx.newPage();
+  popup.on("pageerror", (e) => errors.push("popup: " + e.message));
+  await popup.goto(`chrome-extension://${extId}/popup/popup.html`);
+  await popup.waitForSelector("#g-query");
+  const msg = (m) => popup.evaluate((m) => chrome.runtime.sendMessage(m), m);
+  const windowId = await popup.evaluate(async () => (await chrome.windows.getCurrent()).id);
+
+  // test only: skip the 20 s "browser just started" grace period
+  await sw.evaluate(() => chrome.storage.session.set({ startedAt: 0 }));
+  await msg({ type: "setSettings", patch: { inboxEnabled: true } });
+
+  const open = async (u) => { const p = await ctx.newPage(); await p.goto(u); return p; };
+  const groupOf = (p) => sw.evaluate(async (u) => {
+    const [t] = await chrome.tabs.query({ url: u });
+    if (!t || t.groupId === -1) return null;
+    return (await chrome.tabGroups.get(t.groupId)).title;
+  }, p.url());
+
+  // 1. new tabs land in Unsorted
+  const f1 = await open(url("skyscanner", "trip-flights.html"));
+  const h1 = await open(url("booking", "trip-hotels.html"));
+  await sleep(1200);
+  check("new tabs are filed into Unsorted after loading", (await groupOf(f1)) === "Unsorted" && (await groupOf(h1)) === "Unsorted");
+  const atEnd = await sw.evaluate(async () => {
+    const tabs = await chrome.tabs.query({ currentWindow: true });
+    const g = (await chrome.tabGroups.query({})).find((x) => x.title === "Unsorted");
+    return tabs[tabs.length - 1].groupId === g.id;
+  });
+  check("Unsorted sits at the right end of the tab strip", atEnd);
+  const blankStays = await (async () => {
+    const p = await ctx.newPage(); // about:blank, never loads a real page
+    await sleep(800);
+    const r = await sw.evaluate(async () => (await chrome.tabs.query({ url: "about:blank" })).every((t) => t.groupId === -1));
+    await p.close();
+    return r;
+  })();
+  check("a blank new tab is not filed", blankStays);
+
+  // 2. make a "Trip" group; TabLens remembers it
+  const ids = await sw.evaluate(async (urls) => Promise.all(urls.map(async (u) => (await chrome.tabs.query({ url: u }))[0].id)), [f1.url(), h1.url()]);
+  await msg({ type: "group", tabIds: ids, title: "Trip", color: "purple", windowId });
+  await sleep(4500);
+  let profiles = await msg({ type: "profiles" });
+  check("the Trip group is remembered", profiles.some((p) => p.name === "Trip" && p.color === "purple"), JSON.stringify(profiles));
+  check("Unsorted itself is never remembered", !profiles.some((p) => p.name === "Unsorted"));
+
+  // 3. close it; later, similar tabs pile up in Unsorted
+  await f1.close();
+  await h1.close();
+  const pages = {};
+  pages.f2 = await open(url("skyscanner", "trip-flights2.html"));
+  pages.h2 = await open(url("booking", "trip-hotels2.html"));
+  pages.k1 = await open(url("kubernetes", "k8s1.html"));
+  pages.k2 = await open(url("learnk8s", "k8s2.html"));
+  pages.w = await open(url("weather", "weather.html"));
+  await sleep(1500);
+  const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));
+  check("icon badge counts tabs waiting in Unsorted", badge === "5", "badge " + badge);
+
+  // 4. popup opens on Sort with suggestions
+  await popup.reload();
+  await popup.waitForSelector("#panel-sort:not([hidden]) .sugg-item", { timeout: 8000 });
+  const sugg = await popup.$$eval(".sugg-item", (els) => els.map((e) => ({ label: (e.querySelector(".label").value || e.querySelector(".label").textContent), what: e.querySelector(".what").textContent, tabs: e.querySelectorAll(".sugg-tab").length, reasons: (e.querySelector(".reasons") || {}).textContent || "" })));
+  console.log("    ", JSON.stringify(sugg));
+  const trip = sugg.find((s) => s.label === "Trip");
+  check("suggests bringing back Trip with the 2 travel tabs", trip && /look like it/.test(trip.what) && trip.tabs === 2, trip && trip.what);
+  check("explains why in plain words", trip && /Same sites as before/.test(trip.reasons), trip && trip.reasons);
+  const k8s = sugg.find((s) => /kubernetes|deployment/i.test(s.label));
+  check("suggests a new group for the 2 Kubernetes tabs", k8s && /New/.test(k8s.what) && k8s.tabs === 2, k8s && k8s.label);
+  check("the weather tab is left alone", !sugg.some((s) => /Weather/.test(JSON.stringify(s))) && /1 tab doesn't fit/.test(await popup.textContent("#o-left")));
+  await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-sort.png") });
+
+  // 5. Sort all, then Undo
+  await popup.click("#o-all");
+  await sleep(1200);
+  const after = { f2: await groupOf(pages.f2), h2: await groupOf(pages.h2), k1: await groupOf(pages.k1), k2: await groupOf(pages.k2), w: await groupOf(pages.w) };
+  check("Sort all moves tabs into Trip and the new group", after.f2 === "Trip" && after.h2 === "Trip" && after.k1 && after.k1 === after.k2 && after.w === "Unsorted", JSON.stringify(after));
+  const tripColor = await sw.evaluate(async () => (await chrome.tabGroups.query({ title: "Trip" }))[0].color);
+  check("Trip comes back with its colour", tripColor === "purple", tripColor);
+  check("status names what happened", /Sorted 4 tabs into 2 groups/.test(await popup.textContent("#o-status")));
+  await popup.click("#o-undo");
+  await sleep(1000);
+  const undone = [await groupOf(pages.f2), await groupOf(pages.k1), await groupOf(pages.w)];
+  check("Undo puts them back in Unsorted", undone.every((g) => g === "Unsorted"), JSON.stringify(undone));
+
+  // 6. sort again, then a new travel tab is suggested for the open Trip group
+  await popup.waitForSelector("#o-all:not([disabled])");
+  await popup.click("#o-all");
+  await sleep(1500);
+  pages.f3 = await open(url("skyscanner", "trip-flights3.html"));
+  await sleep(1000);
+  const s2 = await msg({ type: "suggest", windowId });
+  const add = s2.suggestions.find((s) => s.kind === "add");
+  check("a new travel tab is suggested for the open Trip group", add && add.name === "Trip" && add.tabs.length === 1, JSON.stringify(s2.suggestions.map((s) => s.kind + ":" + s.name)));
+
+  // 7. Not these
+  await msg({ type: "dismissSuggestion", id: add.id, profileId: add.profileId, tabIds: add.tabs.map((t) => t.tabId) });
+  const s3 = await msg({ type: "suggest", windowId });
+  check("Not these removes that suggestion", !s3.suggestions.some((s) => s.kind === "add" && s.name === "Trip"));
+  await sleep(3500); // groups are summarised 3 s after they change
+  profiles = await msg({ type: "profiles" });
+  const k8sProfile = profiles.find((p) => /kubernetes|deployment/i.test(p.name));
+  check("the new group is remembered too", !!k8sProfile, profiles.map((p) => p.name).join(", "));
+
+  // 8. a tab the user pulls out is never refiled
+  const wId = await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, pages.w.url());
+  await sw.evaluate((id) => chrome.tabs.ungroup(id), wId);
+  await pages.w.goto(url("weather", "weather.html") + "?tomorrow");
+  await sleep(1000);
+  check("a tab pulled out of Unsorted stays out after navigating", (await groupOf(pages.w)) === null);
+
+  // 9. Group tabs view: Unsorted tabs are ticked like loose tabs
+  await popup.reload();
+  await popup.click("#tab-group");
+  await popup.fill("#g-query", "goa flights");
+  await popup.waitForTimeout(900);
+  const ticked = await popup.$$eval("#g-list .row", (rs) => rs.filter((r) => /deals this weekend/.test(r.textContent)).map((r) => r.querySelector("input").checked));
+  check("tabs in Unsorted aren't treated as hand-made groups", ticked[0] === true, JSON.stringify(ticked));
+
+  // 10. settings lists remembered groups; turning Unsorted off stops filing
+  await popup.click("#settings-btn");
+  await popup.waitForSelector("#s-profiles li");
+  await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-settings-p2.png") });
+  check("settings list remembered groups", (await popup.$$("#s-profiles li")).length >= 2);
+  await msg({ type: "setSettings", patch: { inboxEnabled: false } });
+  const late = await open(url("weather", "weather.html") + "?late");
+  await sleep(1000);
+  check("with Unsorted off, new tabs stay loose", (await groupOf(late)) === null);
+
+  check("no errors in worker or popup", errors.length === 0, errors.join(" | "));
+  const failed = results.filter((r) => !r[1]).length;
+  console.log(`\n${results.length - failed}/${results.length} passed`);
+  await ctx.close();
+  server.close();
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });
