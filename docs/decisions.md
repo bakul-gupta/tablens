@@ -1,4 +1,4 @@
-# TabLens: decision log (v0.2.1)
+# TabLens: decision log (v0.2.2)
 
 Every decision taken while building the first draft from `idea.md`, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
@@ -362,7 +362,7 @@ Shown in that order, most certain first.
 - For a remembered group: those tabs won't be suggested for it again this session, and its `dismissed` count rises, which lowers its future scores.
 - For a new group: that exact set of tabs isn't suggested again this session.
 
-**S10. The words a group was made with become its rules.** Grouping from the Group view saves the search (e.g. `flight|hotel -jobs`) on that remembered group, newest first, at most 10.
+**S10. The words a group was made with become its rules (v0.2.2).** Grouping from the Group view saves the search (e.g. `flight|hotel -jobs`) on that remembered group, newest first, at most 10.
 - Rules can be edited in Settings: one box per remembered group, one rule per line, saved when the box loses focus (trimmed, blanks and duplicates dropped). This also lets a group made by hand in Chrome get rules.
 - A loose tab follows a rule when every part of it matches (same syntax as Group: `|`, `-`, quotes, `site:`), with at least one hit in the title, address, description or headings, or 3+ mentions in the page text. One word in a page footer isn't enough.
 - A rule beats similarity: the tab goes to that group even if another group scores higher. The suggestion says "Matches your rule “…”".
@@ -370,7 +370,7 @@ Shown in that order, most certain first.
 - Not these still works per tab. Forget removes the group and its rules. Rules aren't saved when "Remember my groups" is off.
 - *Left out:* saving rules from Find's "Group these tabs" (a find query is not a topic).
 
-**S11. A quoted phrase can be an alternative:** `"amazon prime"|netflix|youtube` means any one of them. Before, a phrase was always its own AND part, so a rule like `amazon prime|netflix` meant "amazon" AND one of the rest, and a Netflix tab never matched. A space still means AND everywhere.
+**S11. A quoted phrase can be an alternative (v0.2.2):** `"amazon prime"|netflix|youtube` means any one of them. Before, a phrase was always its own AND part, so a rule like `amazon prime|netflix` meant "amazon" AND one of the rest, and a Netflix tab never matched. A space still means AND everywhere.
 
 ## T. UI
 
@@ -406,7 +406,7 @@ New groups get an editable label that grows with its text.
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (8 added in v0.2.1 for the add-to-group list, recolouring and rules).
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 

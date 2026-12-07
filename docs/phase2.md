@@ -1,6 +1,6 @@
 # TabLens Phase 2: Unsorted inbox and suggested groups
 
-Status (8 Dec 2026): a simplified version was built in v0.2.0 and extended in v0.2.1. Sections 1 to 11 are the original design. **Section 12 lists what exists today and what doesn't.** "Phase 2" in `decisions.md` (P to U) gives the reason for every change from this design.
+Status (8 Dec 2026): a simplified version was built in v0.2.0 and extended in v0.2.1 and v0.2.2. Sections 1 to 11 are the original design. **Section 12 lists what exists today and what doesn't.** "Phase 2" in `decisions.md` (P to U) gives the reason for every change from this design.
 Builds on: v0.1.1 (page-text index, BM25F scorer, grouping with undo, Find across tabs).
 
 ---
@@ -207,7 +207,7 @@ After a profile has been accepted **3 times without a dismissal**, its suggestio
 
 This replaces the "saved rules" item from the v1.1 roadmap. Users don't write rules; rules grow from what they already do, and only with a yes.
 
-*Changed in v0.2.1:* auto-file isn't built yet. Users can write rules after all: the words typed to make a group become its rules, and they can be edited in Settings. A rule only makes a **suggestion**, never a silent move. See 12.3.
+*Changed in v0.2.2:* auto-file isn't built yet. Users can write rules after all: the words typed to make a group become its rules, and they can be edited in Settings. A rule only makes a **suggestion**, never a silent move. See 12.3.
 
 ### 5.4 Settings additions
 
@@ -216,7 +216,7 @@ This replaces the "saved rules" item from the v1.1 roadmap. Users don't write ru
 - Suggestions: on/off, and "how sure before suggesting" (a 3-step slider: More suggestions, Balanced, Only obvious ones)
 - **Remembered groups**: a list of profiles with name, colour, times used and last used, with Forget and Turn off auto-filing for each. Plus "Forget all remembered groups".
 
-*Built in v0.2.1:* Unsorted on/off, suggestions on/off, and the remembered-groups list, where each group has Forget, a colour picker and a rules box. "Forget all" exists too. Not built: the inbox name/colour/collapsed options, the leave-alone list and the "how sure" slider.
+*Built by v0.2.2:* Unsorted on/off, suggestions on/off, and the remembered-groups list, where each group has Forget, a colour picker and a rules box. "Forget all" exists too. Not built: the inbox name/colour/collapsed options, the leave-alone list and the "how sure" slider.
 
 ---
 
@@ -303,7 +303,7 @@ background.js
 
 ---
 
-## 12. What's built (v0.2.1)
+## 12. What's built (v0.2.2)
 
 ### 12.1 Built as designed, simplified
 
@@ -321,7 +321,7 @@ background.js
 - **Add this tab to a group:** a row at the top of Group tabs lists every group open in the window and every remembered group. Adding to a remembered group brings it back with its name and colour.
 - **Recolour a remembered group** in Settings. Any open group with that name changes colour too.
 
-### 12.3 Rules (added in v0.2.1)
+### 12.3 Rules (added in v0.2.2)
 
 - The words typed in Group tabs to make a group are saved on it as a rule, for example `flight|hotel -jobs`. Each group keeps up to 10 rules.
 - Rules can be edited in Settings, one per line. This also gives rules to groups made by hand in Chrome.

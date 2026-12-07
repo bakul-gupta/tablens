@@ -1,4 +1,4 @@
-# TabLens (v0.2.1)
+# TabLens (v0.2.2)
 
 Group Chrome tabs by what they're **about**, and **find any text across all open tabs**.
 Static and on-device: no AI agent, no server, no API key, no network requests.
