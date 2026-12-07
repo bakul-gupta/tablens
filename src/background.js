@@ -259,12 +259,12 @@ async function saveUndo(prev, title) {
   await chrome.storage.session.set({ lastAction: { at: Date.now(), title, prev } });
 }
 
-async function groupTabs({ tabIds, title, color, windowId }) {
+async function groupTabs({ tabIds, groupId, title, color, windowId }) {
   const tabs = await liveTabs(tabIds, windowId);
   const skipped = tabIds.length - tabs.length;
   if (!tabs.length) return { ok: false, error: "None of the ticked tabs are in this window.", skipped };
   const prev = await prevOf(tabs);
-  const r = await moveIntoGroup(tabs, { title, color, windowId });
+  const r = await moveIntoGroup(tabs, { groupId, title, color, windowId });
   await saveUndo(prev, r.name);
   return { ok: true, groupId: r.groupId, count: tabs.length, skipped, created: r.created };
 }
@@ -631,6 +631,35 @@ async function listProfiles() {
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
     .map((p) => ({ id: p.id, name: p.name, color: p.color, timesSeen: p.timesSeen, lastSeenAt: p.lastSeenAt, sites: Object.keys(p.domains).slice(0, 3) }));
 }
+// Every group the current tab can be added to: open in this window first, then
+// remembered ones that aren't open (adding to those brings the group back).
+async function listGroups({ windowId }) {
+  const s = await getSettings();
+  const open = (await chrome.tabGroups.query({ windowId })).filter((g) => !isInbox(g, s));
+  const openNames = new Set(open.map((g) => (g.title || "").trim().toLowerCase()));
+  const remembered = (await listProfiles()).filter((p) => !openNames.has(p.name.trim().toLowerCase()));
+  return [
+    ...open.map((g) => ({ groupId: g.id, name: g.title || "", color: g.color, open: true })),
+    ...remembered.map((p) => ({ groupId: null, name: p.name, color: p.color, open: false })),
+  ];
+}
+// New colour for a remembered group. Open groups with its name change too, or
+// their next snapshot would write the old colour back.
+async function recolorProfile({ id, color }) {
+  if (!PALETTE.includes(color)) return { ok: false, error: "Unknown colour." };
+  return profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    const p = profiles.find((x) => x.id === id);
+    if (!p) return { ok: false, error: "That group has been forgotten." };
+    p.color = color;
+    await chrome.storage.local.set({ profiles });
+    const key = p.name.trim().toLowerCase();
+    for (const g of await chrome.tabGroups.query({})) {
+      if ((g.title || "").trim().toLowerCase() === key) await chrome.tabGroups.update(g.id, { color }).catch(() => {});
+    }
+    return { ok: true };
+  });
+}
 async function forgetProfile({ id }) {
   return profileQueue(async () => {
     const { profiles = [] } = await chrome.storage.local.get("profiles");
@@ -654,7 +683,9 @@ const handlers = {
   acceptSuggestions: (m) => acceptSuggestions(m),
   dismissSuggestion: (m) => dismissSuggestion(m),
   profiles: () => listProfiles(),
+  groups: (m) => listGroups(m),
   forgetProfile: (m) => forgetProfile(m),
+  recolorProfile: (m) => recolorProfile(m),
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

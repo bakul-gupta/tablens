@@ -364,7 +364,7 @@ input.label { border: 0; font: inherit; font-weight: 500; field-sizing: content;
 .remembered { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--rule); }
 .remembered-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 #s-profiles { list-style: none; margin: 0; padding: 0; }
-#s-profiles li { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 5px 0; }
+#s-profiles li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 5px 0; }
 #s-profiles .meta2 { color: var(--ink-2); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .check input { margin: 0; accent-color: var(--focus); }
 .keys {

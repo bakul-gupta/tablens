@@ -35,6 +35,10 @@
 
   <!-- ============ GROUP ============ -->
   <section id="panel-group" class="panel" role="tabpanel" aria-labelledby="tab-group">
+    <div class="meta" id="g-addrow" hidden>
+      <label>Add this tab to <select id="g-add-to" aria-label="Group to add this tab to"></select></label>
+      <button id="g-add" class="btn small">Add</button>
+    </div>
     <label class="field">
       <svg class="field-icon"><use href="#i-search"/></svg>
       <input id="g-query" type="search" autocomplete="off" spellcheck="false" placeholder="Type a topic, like react hooks" aria-label="Topic to group by" />

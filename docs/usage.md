@@ -1,4 +1,4 @@
-# TabLens (v0.2.0)
+# TabLens (v0.2.1)
 
 Group Chrome tabs by what they're **about**, and **find any text across all open tabs**.
 Static and on-device: no AI agent, no server, no API key, no network requests.
@@ -25,7 +25,7 @@ Static and on-device: no AI agent, no server, no API key, no network requests.
   Each suggestion says why ("Same sites as before", "Shared words").
 - Untick any tab to leave it out, rename a new group before creating it, press **Not these** to stop a suggestion, or **Sort all** to do everything at once. **Undo** reverts the last sort.
 - A tab you drag out of a group yourself is never put back. Tabs restored when Chrome starts are left alone.
-- Settings lists remembered groups, with **Forget** for each.
+- Settings lists remembered groups, with a colour picker and **Forget** for each. Changing the colour also recolours the group if it's open now, and it comes back in that colour next time.
 
 ### Group tabs by keyword (`Alt+Shift+G`)
 
@@ -40,6 +40,8 @@ Static and on-device: no AI agent, no server, no API key, no network requests.
 | `python -jobs` | exclude tabs mentioning "jobs" |
 | `"machine learning"` | exact phrase |
 | `site:github.com auth` | only that site |
+
+**Add this tab to a group.** The row at the top of Group tabs lists every group open in this window and every remembered group. Pick one and press **Add** to put the tab you're on into it. Picking a remembered group that isn't open brings it back with the same name and colour. **Undo** reverts it. The row is hidden for pinned tabs and when there are no groups yet.
 
 Matching handles word forms (`classify` ≈ `classified`), one-letter typos (`cleanpu` → `cleanup`) and a few built-in abbreviations (`js`, `ts`, `py`, `ml`, `ai`, `k8s`, `db`).
 

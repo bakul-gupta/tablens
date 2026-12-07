@@ -214,15 +214,44 @@
     $("g-undo").hidden = false;
     overrides.clear();
     gNameTouched = false;
+    loadGroups();
     runPreview();
   }
   $("g-go").addEventListener("click", doGroup);
+
+  // ------------------------------------------------------------ add this tab to a group
+  let gGroups = [];
+  async function loadGroups() {
+    gGroups = (await send({ type: "groups", windowId })) || [];
+    const sel = $("g-add-to");
+    sel.textContent = "";
+    for (const [label, isOpen] of [["Open in this window", true], ["Remembered", false]]) {
+      const og = el("optgroup");
+      og.label = label;
+      gGroups.forEach((g, i) => { if (g.open === isOpen) { const o = el("option", "", g.name || "(unnamed group)"); o.value = i; og.appendChild(o); } });
+      if (og.children.length) sel.appendChild(og);
+    }
+    const [tab] = await chrome.tabs.query({ active: true, windowId });
+    $("g-addrow").hidden = !gGroups.length || !tab || tab.pinned;
+  }
+  $("g-add").addEventListener("click", async () => {
+    const g = gGroups[$("g-add-to").value];
+    const [tab] = await chrome.tabs.query({ active: true, windowId });
+    if (!g || !tab) return;
+    const r = await send({ type: "group", tabIds: [tab.id], groupId: g.groupId, title: g.name, color: g.color, windowId });
+    if (!r || !r.ok) return status("g-status", (r && r.error) || "Couldn't add this tab. Try again.", true);
+    status("g-status", (r.created ? "Brought back “" : "Added this tab to “") + (g.name || "the group") + "”.");
+    $("g-undo").hidden = false;
+    loadGroups();
+    runPreview();
+  });
 
   $("g-undo").addEventListener("click", async () => {
     const r = await send({ type: "undo" });
     if (r && r.ok) status("g-status", "Undone. " + (r.restored === 1 ? "The tab is back where it was." : "The " + r.restored + " tabs are back where they were."));
     else status("g-status", (r && r.error) || "Nothing to undo.", true);
     $("g-undo").hidden = true;
+    loadGroups();
     runPreview();
   });
 
@@ -543,7 +572,19 @@
       const meta = el("span", "meta2", "Used " + (p.timesSeen === 1 ? "once" : p.timesSeen + " times") + ", last " + when + (p.sites.length ? ". " + p.sites.join(", ") : ""));
       const forget = el("button", "textbtn", "Forget");
       forget.addEventListener("click", async () => { await send({ type: "forgetProfile", id: p.id }); renderProfiles(); });
-      li.append(label(p.name, p.color), meta, forget);
+      const pick = el("select");
+      pick.setAttribute("aria-label", "Colour of " + p.name);
+      for (const c of Object.keys(LIGHT)) {
+        const o = el("option", "", c[0].toUpperCase() + c.slice(1));
+        o.value = c;
+        pick.appendChild(o);
+      }
+      pick.value = p.color;
+      pick.addEventListener("change", async () => {
+        const r = await send({ type: "recolorProfile", id: p.id, color: pick.value });
+        if (r && r.ok) renderProfiles();
+      });
+      li.append(label(p.name, p.color), meta, pick, forget);
       ul.appendChild(li);
     }
     $("s-profiles-empty").hidden = list.length > 0;
@@ -597,6 +638,7 @@
     }
     setMode(mode);
     renderGroup();
+    loadGroups();
     if (mode === "find" && $("f-query").value) { $("f-query").select(); runFind(); } else renderFind();
   })();
 })();

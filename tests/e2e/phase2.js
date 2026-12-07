@@ -154,11 +154,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const ticked = await popup.$$eval("#g-list .row", (rs) => rs.filter((r) => /deals this weekend/.test(r.textContent)).map((r) => r.querySelector("input").checked));
   check("tabs in Unsorted aren't treated as hand-made groups", ticked[0] === true, JSON.stringify(ticked));
 
+  // 9b. "Add this tab to" loads every open and remembered group, and adds a tab by group id
+  const groups = await msg({ type: "groups", windowId });
+  const opts = await popup.$$eval("#g-add-to option", (os) => os.map((o) => o.textContent));
+  check("add-to list loads every open and remembered group", groups.length >= 2 && opts.length === groups.length && groups.every((g) => opts.includes(g.name || "(unnamed group)")), JSON.stringify(opts));
+  const target = groups.find((g) => g.open);
+  await msg({ type: "group", tabIds: [wId], groupId: target.groupId, title: target.name, color: target.color, windowId });
+  check("a tab can be added to an open group", (await sw.evaluate((id) => chrome.tabs.get(id).then((t) => t.groupId), wId)) === target.groupId);
+
   // 10. settings lists remembered groups; turning Unsorted off stops filing
   await popup.click("#settings-btn");
   await popup.waitForSelector("#s-profiles li");
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-settings-p2.png") });
   check("settings list remembered groups", (await popup.$$("#s-profiles li")).length >= 2);
+  const tripP = (await msg({ type: "profiles" })).find((p) => p.name === "Trip");
+  await msg({ type: "recolorProfile", id: tripP.id, color: "green" });
+  const tripNow = (await msg({ type: "profiles" })).find((p) => p.name === "Trip");
+  const liveTrip = await sw.evaluate(async () => (await chrome.tabGroups.query({})).filter((g) => g.title === "Trip").map((g) => g.color));
+  check("recolouring a remembered group changes it and any open copy", tripNow.color === "green" && liveTrip.every((c) => c === "green"), JSON.stringify(liveTrip));
   await msg({ type: "setSettings", patch: { inboxEnabled: false } });
   const late = await open(url("weather", "weather.html") + "?late");
   await sleep(1000);

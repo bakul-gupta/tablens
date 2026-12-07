@@ -1,4 +1,4 @@
-# TabLens: decision log (v0.2.0)
+# TabLens: decision log (v0.2.1)
 
 Every decision taken while building the first draft from `idea.md`, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
@@ -382,11 +382,21 @@ New groups get an editable label that grows with its text.
 
 **T4. In Group tabs, tabs sitting in Unsorted are treated like loose tabs.** They're pre-ticked, not protected as a hand-made group.
 
+**T5. Add this tab to a group (v0.2.1).** A row at the top of Group tabs: a dropdown and an **Add** button.
+- The dropdown loads every group open in this window (Unsorted excluded), then every remembered group that isn't open. Same-name matching decides "open", like R and S.
+- Adding to an open group uses its id, so untitled groups work too. Adding to a remembered one goes through the same path as Bring back: a new group with the remembered name and colour.
+- It reuses the `group` message (now taking an optional `groupId`) and its Undo. No new storage.
+- Groups in other windows aren't listed: no cross-window moves (C9).
+
+**T6. Recolour a remembered group (v0.2.1).** Each row in Settings → Remembered groups has a colour dropdown (Chrome's 9 group colours).
+- It sets the profile's colour, so Bring back and Add this tab use it.
+- It also recolours every open group with the same name. Otherwise that group's next snapshot would write the old colour back.
+
 ## U. Quality
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 22 checks.
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 25 checks (3 added in v0.2.1 for the add-to-group list and recolouring).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 
