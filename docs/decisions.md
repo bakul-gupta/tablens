@@ -1,4 +1,4 @@
-# TabLens: decision log (v0.2.2)
+# TabLens: decision log (v0.3.0)
 
 Every decision taken while building the first draft from `idea.md`, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
@@ -83,6 +83,7 @@ A multi-word piece from camelCase (`useEffect`) gets half credit if only some of
 **C6. Scores are normalized 0–100 against the best match. Default threshold is 35; the slider value is saved.**
 *Why:* a relative scale makes the slider intuitive.
 *Trade-off:* a query with only weak matches still shows a "100". Revisit with an absolute floor if users find this confusing.
+*Changed in v0.3.0:* the slider moved to Settings; results show a "Weaker matches" line instead (see X4).
 
 **C7. Research-trail bonus.** A tab opened from a strong match (`openerTabId`, parent score above the threshold) gets ×1.1 and an "Opened from a match" note.
 
@@ -161,6 +162,7 @@ idea.md's 500-match total cap was dropped: the per-page cap already bounds the w
 **D12. Revealing a sleeping tab** activates it (Chrome reloads it), waits up to 15 s for it to load, then re-scans and highlights.
 
 **D13. "Group these tabs" from Find** uses the query as the group name and a yellow colour, current window only (see C9). **Copy links** gives Markdown lines like `- [title](url): N matches` plus the first snippet as a quote.
+*Replaced in v0.3.0:* Find and Group share one list, so the one **Group N tabs** button groups the ticked tabs, in the colour picked in the dock (see X3). Copy links copies the ticked tabs, or every tab with the text if none are ticked.
 
 ---
 
@@ -184,6 +186,7 @@ The colours are Chrome's real tab-group colours, separate sets for light and dar
 For example: "In title and address", "Mentioned 14 times", "In Trip" (with that group's colour dot), "Asleep, text saved 5 min ago", "Can't read this page", "Opened from a match". Notes about limits are in grey italics.
 
 **E4. The score is a quiet number plus a thin meter.** It's grey for unticked rows and the group colour for ticked ones.
+*Changed in v0.3.0:* the number only; the meter was dropped to make room for text matches under each tab.
 
 **E5. Find uses Chrome's find vocabulary.**
 - Snippet highlights use find-in-page yellow in the popup.
@@ -200,12 +203,13 @@ For example: "In title and address", "Mentioned 14 times", "In Trip" (with that 
 **E7. Shortcuts:** `Alt+Shift+G` opens the popup; `Alt+Shift+F` opens it on Find.
 Opening on Find uses `chrome.action.openPopup()`. If that isn't available, a flag makes the next popup open on Find.
 *Why Alt+Shift:* `Ctrl/Cmd+Shift+F` is taken on some systems. Users can remap at `chrome://extensions/shortcuts`.
+*Changed in v0.3.0:* there is no Find view any more; `Alt+Shift+F` opens the popup with the last search in the box (see X1).
 
 **E8. Favicons come from Chrome's `_favicon` API** (`favicon` permission). This avoids network requests.
 
 **E9. Popup details.**
-- 480 px wide.
-- Reopens on the last view used, with the last Find query and options.
+- 480 px wide. *Changed in v0.3.0:* 420 px (see X1).
+- Reopens on the last view used, with the last Find query and options. *Changed in v0.3.0:* always opens on Home; the find options are kept (see X1).
 - The status line collapses when there is nothing to say.
 - The browser's blue clear-search "×" is hidden, because Esc already clears the field.
 - Keyboard focus is always visible.
@@ -342,7 +346,7 @@ Unsorted itself is never remembered.
 
 Shown in that order, most certain first.
 
-**S4. Naming a new group:** the 2 most important words shared by all its tabs, shown as written in their titles (not as stems), else the shared site, else "New group". The name is editable before Create. The colour is the first Chrome group colour not already used in the window.
+**S4. Naming a new group:** the 2 most important words shared by all its tabs, shown as written in their titles (not as stems), else the shared site, else "New group". The name is editable before Create (*changed in v0.3.0:* no longer, see X2). The colour is the first Chrome group colour not already used in the window.
 
 **S5. Reasons are plain sentences:** "Same sites as before: …" and "Shared words: …". Words are mapped back from stems to the form used in tab titles.
 
@@ -375,6 +379,7 @@ Shown in that order, most certain first.
 ## T. UI
 
 **T1. Sort is the first view**, with the loose-tab count in its tab. The popup opens on Sort when there are suggestions, otherwise on the last view used.
+*Replaced in v0.3.0:* Sort, Group tabs and Find in tabs became one Home view and one results list (see X1, X2).
 
 **T2. Each suggestion shows:**
 - the group's label in its Chrome colour (the same live-label idea as v0.1.1)
@@ -384,6 +389,7 @@ Shown in that order, most certain first.
 - Not these / Add N / Bring back / Create
 
 New groups get an editable label that grows with its text.
+*Replaced in v0.3.0:* one row per loose tab with a one-click group button (see X2).
 
 **T3. Empty states say what to do next:**
 - "Every tab is in a group."
@@ -397,8 +403,10 @@ New groups get an editable label that grows with its text.
 - Adding to an open group uses its id, so untitled groups work too. Adding to a remembered one goes through the same path as Bring back: a new group with the remembered name and colour.
 - It reuses the `group` message (now taking an optional `groupId`) and its Undo. No new storage.
 - Groups in other windows aren't listed: no cross-window moves (C9).
+*Changed in v0.3.0:* the dropdown became a row of chips on Home, one click each (see X2).
 
 **T6. Recolour a remembered group (v0.2.1).** Each row in Settings → Remembered groups has a colour dropdown (Chrome's 9 group colours).
+*Changed in v0.3.0:* colour dots in the group's details page replace the dropdown (see X5).
 - It sets the profile's colour, so Bring back and Add this tab use it.
 - It also recolours every open group with the same name. Otherwise that group's next snapshot would write the old colour back.
 
@@ -406,7 +414,7 @@ New groups get an editable label that grows with its text.
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules).
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 brings it to 38 (see Y1).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 
@@ -420,3 +428,40 @@ New groups get an editable label that grows with its text.
 1. Look at the accept and dismiss counts in remembered groups, then tune the 0.40 / 0.08 / 0.30 thresholds.
 2. Add the "leave these sites alone" list if mail, calendar or music tabs keep landing in Unsorted.
 3. Only then consider auto-filing, opt-in per group, as planned in `phase2.md` 5.3.
+
+# Phase 3 (v0.3.0): one-box popup and group details
+
+Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/design/mockups.html` (kept locally, not committed) were picked.
+
+## W. Scope
+
+**W1. Built: Home (A1), one results list, group details (B3), a slimmer Settings.** Everything v0.2.2 could do is still reachable, in 3 clicks or fewer.
+*Why:* the three tabs hid the two most common jobs (filing the current tab, sorting Unsorted) behind a choice of view.
+
+**W2. Left out:** group cards (B1) and the side panel (C1, C2). *Revisit* the side panel if jumping between text matches closing the popup becomes the main complaint.
+
+## X. UI
+
+**X1. One box, no view tabs.** Empty, the popup shows Home; typing shows results; clearing the box goes back to Home. It always opens on Home (`Alt+Shift+F` restores the last search). 420 px wide, down from 480, because nothing needs the width any more.
+*Why:* fewer decisions before the first click.
+
+**X2. Home lists every loose tab, one row each.** A tab with a suggestion gets a button with the group's colour and name: one click moves just that tab (Add, Bring back). A "New: name" suggestion moves its whole cluster, since one tab alone isn't a group. **×** dismisses the suggestion for that tab. A tab with no suggestion gets a **Pick group** menu with every open and remembered group. **Sort all** accepts every suggestion. "Add this tab to" is a row of chips (open groups with their tab count, remembered ones dashed), one click each, plus **New**, which focuses the box.
+*Trade-off:* renaming a new group before creating it is gone. Rename it in Chrome's tab strip; TabLens remembers the new name. Per-tab tick boxes inside a suggestion are gone too: each tab has its own button instead.
+
+**X3. Group and Find share one list.** Each keystroke runs both. Ranked tabs come first (tick boxes, score, where it matched); the exact text matches show under the tab they belong to, and click through to the page as before. Tabs that only have the text (another window, or a regex) come last, under "Other tabs with the text", without a tick box. **Enter** groups the ticked tabs, or jumps to the first text match if none are ticked.
+*Why:* the two boxes usually got the same words. *Trade-off:* every keystroke does both searches; both were already debounced and fast enough at 100+ tabs.
+
+**X4. "Weaker matches" line instead of the slider.** Tabs under the minimum match sit below a dashed line, unticked, with **Tick all**. The slider itself moved to Settings.
+
+**X5. Group details page (B3).** Opened by right-clicking a chip on Home, or clicking a group in Settings. It has the label, tab count, Chrome's 9 colours as dots, rules as chips (× removes one, the box after them adds one on Enter), the group's open tabs (click to switch, × takes it out of the group), "N more tabs match · Add" when TabLens has a suggestion for this group, and Forget group.
+- Only remembered groups have details, since rules and colour belong to the remembered group. An open group that isn't remembered (no name, or 1 tab) still has a chip.
+- *Why right-click:* a chip's click already does the most common thing. *Revisit* if people don't find it; Settings is the visible path.
+
+**X6. One status line and one Undo, at the bottom, for every view.** Settings is the gear next to it.
+
+**X7. `groups` returns each group's tab count and remembered-group id; `suggest` returns the list of loose tabs.** Both are needed for Home; no new storage.
+
+## Y. Quality
+
+**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 38/38 for Phase 2 and 3: 8 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, and Settings to details and back. No console errors.
+

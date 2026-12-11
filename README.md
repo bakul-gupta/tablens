@@ -19,6 +19,7 @@ docs/    usage guide, original idea, design decisions
 - [docs/idea.md](docs/idea.md): the original idea and goals
 - [docs/decisions.md](docs/decisions.md): design decisions and their reasons
 - [docs/phase2.md](docs/phase2.md): Phase 2 design (Unsorted inbox, suggestions, rules) and what's built
+- [docs/phase3.md](docs/phase3.md): Phase 3 design (one-box popup, group details) and what's built
 
 ## Tests
 

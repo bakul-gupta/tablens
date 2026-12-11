@@ -585,7 +585,10 @@ async function getSuggestions({ windowId }) {
   const groups = await chrome.tabGroups.query({ windowId });
   const inboxIds = new Set(groups.filter((g) => isInbox(g, s)).map((g) => g.id));
   const loose = tabs.filter((t) => !t.pinned && isWebUrl(t.url) && (t.groupId === -1 || inboxIds.has(t.groupId)));
-  const out = { inboxEnabled: s.inboxEnabled, suggestEnabled: s.suggestEnabled, looseCount: loose.length, suggestions: [] };
+  const out = {
+    inboxEnabled: s.inboxEnabled, suggestEnabled: s.suggestEnabled, looseCount: loose.length, suggestions: [],
+    loose: loose.map((t) => ({ tabId: t.id, title: t.title, url: t.url })),
+  };
   if (!s.suggestEnabled || !loose.length) return out;
 
   const vectors = await vectorsFor(loose);
@@ -663,11 +666,15 @@ async function listProfiles() {
 async function listGroups({ windowId }) {
   const s = await getSettings();
   const open = (await chrome.tabGroups.query({ windowId })).filter((g) => !isInbox(g, s));
-  const openNames = new Set(open.map((g) => (g.title || "").trim().toLowerCase()));
-  const remembered = (await listProfiles()).filter((p) => !openNames.has(p.name.trim().toLowerCase()));
+  const key = (name) => (name || "").trim().toLowerCase();
+  const profiles = await listProfiles();
+  const byName = new Map(profiles.map((p) => [key(p.name), p.id]));
+  const counts = {};
+  for (const t of await chrome.tabs.query({ windowId })) counts[t.groupId] = (counts[t.groupId] || 0) + 1;
+  const openNames = new Set(open.map((g) => key(g.title)));
   return [
-    ...open.map((g) => ({ groupId: g.id, name: g.title || "", color: g.color, open: true })),
-    ...remembered.map((p) => ({ groupId: null, name: p.name, color: p.color, open: false })),
+    ...open.map((g) => ({ groupId: g.id, name: g.title || "", color: g.color, open: true, count: counts[g.id] || 0, profileId: (g.title && byName.get(key(g.title))) || null })),
+    ...profiles.filter((p) => !openNames.has(key(p.name))).map((p) => ({ groupId: null, name: p.name, color: p.color, open: false, count: 0, profileId: p.id })),
   ];
 }
 // New colour for a remembered group. Open groups with its name change too, or

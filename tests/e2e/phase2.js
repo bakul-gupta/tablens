@@ -38,7 +38,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const popup = await ctx.newPage();
   popup.on("pageerror", (e) => errors.push("popup: " + e.message));
   await popup.goto(`chrome-extension://${extId}/popup/popup.html`);
-  await popup.waitForSelector("#g-query");
+  await popup.waitForSelector("#q");
   const msg = (m) => popup.evaluate((m) => chrome.runtime.sendMessage(m), m);
   const windowId = await popup.evaluate(async () => (await chrome.windows.getCurrent()).id);
 
@@ -94,17 +94,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));
   check("icon badge counts tabs waiting in Unsorted", badge === "5", "badge " + badge);
 
-  // 4. popup opens on Sort with suggestions
+  // 4. Home lists every Unsorted tab with its suggested group
   await popup.reload();
-  await popup.waitForSelector("#panel-sort:not([hidden]) .sugg-item", { timeout: 8000 });
-  const sugg = await popup.$$eval(".sugg-item", (els) => els.map((e) => ({ label: (e.querySelector(".label").value || e.querySelector(".label").textContent), what: e.querySelector(".what").textContent, tabs: e.querySelectorAll(".sugg-tab").length, reasons: (e.querySelector(".reasons") || {}).textContent || "" })));
-  console.log("    ", JSON.stringify(sugg));
-  const trip = sugg.find((s) => s.label === "Trip");
-  check("suggests bringing back Trip with the 2 travel tabs", trip && /look like it/.test(trip.what) && trip.tabs === 2, trip && trip.what);
-  check("explains why in plain words", trip && /Same sites as before/.test(trip.reasons), trip && trip.reasons);
-  const k8s = sugg.find((s) => /kubernetes|deployment/i.test(s.label));
-  check("suggests a new group for the 2 Kubernetes tabs", k8s && /New/.test(k8s.what) && k8s.tabs === 2, k8s && k8s.label);
-  check("the weather tab is left alone", !sugg.some((s) => /Weather/.test(JSON.stringify(s))) && /1 tab doesn't fit/.test(await popup.textContent("#o-left")));
+  await popup.waitForSelector("#view-home:not([hidden]) #o-list .loose button.gbtn", { timeout: 8000 });
+  const loose = await popup.$$eval("#o-list .loose", (els) => els.map((e) => ({ t: e.querySelector(".title").textContent, why: e.querySelector(".why").textContent, btn: (e.querySelector("button.gbtn") || {}).textContent || "" })));
+  console.log("    ", JSON.stringify(loose));
+  const trip = loose.filter((r) => r.btn === "Trip");
+  check("suggests bringing back Trip for the 2 travel tabs", trip.length === 2, JSON.stringify(trip));
+  check("explains why in plain words", trip.length && trip.every((r) => /Same sites as before/.test(r.why)), trip[0] && trip[0].why);
+  const k8s = loose.filter((r) => /^New: /.test(r.btn) && /kubernetes|deployment/i.test(r.btn));
+  check("suggests a new group for the 2 Kubernetes tabs", k8s.length === 2, JSON.stringify(k8s));
+  check("the weather tab is left alone", loose.some((r) => /weather/i.test(r.t) && !r.btn && r.why === "No good match yet"), JSON.stringify(loose.filter((r) => /weather/i.test(r.t))));
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-sort.png") });
 
   // 5. Sort all, then Undo
@@ -114,14 +114,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("Sort all moves tabs into Trip and the new group", after.f2 === "Trip" && after.h2 === "Trip" && after.k1 && after.k1 === after.k2 && after.w === "Unsorted", JSON.stringify(after));
   const tripColor = await sw.evaluate(async () => (await chrome.tabGroups.query({ title: "Trip" }))[0].color);
   check("Trip comes back with its colour", tripColor === "purple", tripColor);
-  check("status names what happened", /Sorted 4 tabs into 2 groups/.test(await popup.textContent("#o-status")));
-  await popup.click("#o-undo");
+  check("status names what happened", /Sorted 4 tabs into 2 groups/.test(await popup.textContent("#status")));
+  await popup.click("#undo");
   await sleep(1000);
   const undone = [await groupOf(pages.f2), await groupOf(pages.k1), await groupOf(pages.w)];
   check("Undo puts them back in Unsorted", undone.every((g) => g === "Unsorted"), JSON.stringify(undone));
 
   // 6. sort again, then a new travel tab is suggested for the open Trip group
-  await popup.waitForSelector("#o-all:not([disabled])");
+  await popup.waitForSelector("#o-all:not([hidden])");
   await popup.click("#o-all");
   await sleep(1500);
   pages.f3 = await open(url("skyscanner", "trip-flights3.html"));
@@ -148,16 +148,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // 9. Group tabs view: Unsorted tabs are ticked like loose tabs
   await popup.reload();
-  await popup.click("#tab-group");
-  await popup.fill("#g-query", "goa flights");
+  await popup.fill("#q", "goa flights");
   await popup.waitForTimeout(900);
-  const ticked = await popup.$$eval("#g-list .row", (rs) => rs.filter((r) => /deals this weekend/.test(r.textContent)).map((r) => r.querySelector("input").checked));
+  const ticked = await popup.$$eval("#g-list .hit:not(.textonly) > .row", (rs) => rs.filter((r) => /deals this weekend/.test(r.textContent)).map((r) => r.querySelector("input").checked));
   check("tabs in Unsorted aren't treated as hand-made groups", ticked[0] === true, JSON.stringify(ticked));
 
   // 9b. "Add this tab to" loads every open and remembered group, and adds a tab by group id
   const groups = await msg({ type: "groups", windowId });
-  const opts = await popup.$$eval("#g-add-to option", (os) => os.map((o) => o.textContent));
-  check("add-to list loads every open and remembered group", groups.length >= 2 && opts.length === groups.length && groups.every((g) => opts.includes(g.name || "(unnamed group)")), JSON.stringify(opts));
+  await popup.fill("#q", "");
+  await popup.waitForSelector("#view-home:not([hidden]) #h-chips .chip");
+  const chips = await popup.$$eval("#h-chips .chip", (cs) => cs.map((c) => c.textContent));
+  check("home loads a chip for every open and remembered group, plus New", groups.length >= 2 && chips.length === groups.length + 1 && groups.every((g) => chips.some((c) => c.startsWith(g.name || "(unnamed group)"))), JSON.stringify(chips));
+  check("open groups show their tab count", groups.filter((g) => g.open).every((g) => chips.includes(g.name + g.count)), JSON.stringify(groups));
   const target = groups.find((g) => g.open);
   await msg({ type: "group", tabIds: [wId], groupId: target.groupId, title: target.name, color: target.color, windowId });
   check("a tab can be added to an open group", (await sw.evaluate((id) => chrome.tabs.get(id).then((t) => t.groupId), wId)) === target.groupId);
@@ -181,12 +183,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("the edited rule (a phrase as an alternative) is used for suggestions", !!editedSugg && editedSugg.reasons[0] === "Matches your rule “" + RULE + "”", JSON.stringify(editedSugg && editedSugg.reasons));
   await sunny.close();
 
-  // 10. settings lists remembered groups; turning Unsorted off stops filing
+  // 10. group details: right-click a chip; rules as chips; colour; settings list
+  await popup.reload();
+  await popup.waitForSelector("#h-chips .chip");
+  await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-home.png") });
+  await popup.click("#h-chips .chip:has-text('Weather')", { button: "right" });
+  await popup.waitForSelector("#view-group:not([hidden])");
+  check("right-clicking a chip opens that group's details", (await popup.textContent("#d-label")) === "Weather");
+  const ruleChips = () => popup.$$eval("#d-rules .chip.rule", (cs) => cs.map((c) => c.textContent));
+  check("details show the group's rules as chips", (await ruleChips()).includes(RULE), JSON.stringify(await ruleChips()));
+  await popup.fill("#d-rule", "hulu");
+  await popup.press("#d-rule", "Enter");
+  await popup.waitForFunction(() => [...document.querySelectorAll("#d-rules .chip.rule")].some((c) => c.textContent === "hulu"));
+  check("a rule typed in details is saved", (await msg({ type: "profiles" })).find((p) => p.name === "Weather").rules.includes("hulu"));
+  await popup.click("#d-rules .chip.rule:has-text('hulu') .chipx");
+  await popup.waitForFunction(() => ![...document.querySelectorAll("#d-rules .chip.rule")].some((c) => c.textContent === "hulu"));
+  check("× on a rule chip removes it", !(await msg({ type: "profiles" })).find((p) => p.name === "Weather").rules.includes("hulu"));
+  check("details list the group's open tabs", (await popup.$$("#d-tabs li")).length >= 1);
+  await popup.click("#d-colors button[data-color=orange]");
+  await sleep(500);
+  const weatherLive = await sw.evaluate(async () => (await chrome.tabGroups.query({})).filter((g) => g.title === "Weather").map((g) => g.color));
+  check("a colour dot in details recolours the group and its open copy", (await msg({ type: "profiles" })).find((p) => p.name === "Weather").color === "orange" && weatherLive.every((c) => c === "orange"), JSON.stringify(weatherLive));
+  await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-details.png") });
+  await popup.click("#d-back");
   await popup.click("#settings-btn");
   await popup.waitForSelector("#s-profiles li");
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-settings-p2.png") });
   check("settings list remembered groups", (await popup.$$("#s-profiles li")).length >= 2);
-  check("settings show each group's rules for editing", (await popup.$$eval("#s-profiles .rules", (t) => t.map((x) => x.value))).includes(RULE));
+  await popup.click("#s-profiles .prow:has-text('Trip')");
+  await popup.waitForSelector("#view-group:not([hidden])");
+  check("a group in settings opens its details", (await popup.textContent("#d-label")) === "Trip");
+  await popup.click("#d-back");
+  check("back from details returns to settings", await popup.isVisible("#panel-settings"));
   const tripP = (await msg({ type: "profiles" })).find((p) => p.name === "Trip");
   await msg({ type: "recolorProfile", id: tripP.id, color: "green" });
   const tripNow = (await msg({ type: "profiles" })).find((p) => p.name === "Trip");

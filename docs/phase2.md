@@ -346,3 +346,5 @@ background.js
 - **Not started:** 2.5 auto-file.
 - **Tests:** unit tests in `tests/suggest.test.js` and end-to-end tests in `tests/e2e/phase2.js` cover the test list in 10. The exception is the 40-tab session-restore test, which is still to add.
 
+
+*Changed in v0.3.0:* the Sort view, the Group tabs view and the Settings rules box were replaced by Home, one search list and a group details page. The behaviour above is unchanged; see [phase3.md](phase3.md).

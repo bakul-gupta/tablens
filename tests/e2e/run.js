@@ -51,29 +51,29 @@ const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ?
   const popup = await ctx.newPage();
   popup.on("pageerror", (e) => errors.push("popup: " + e.message));
   await popup.goto(`chrome-extension://${extId}/popup/popup.html`);
-  await popup.waitForSelector("#g-query");
+  await popup.waitForSelector("#q");
 
   // ---- Group preview
-  await popup.fill("#g-query", "cleanup");
-  await popup.waitForFunction(() => document.querySelectorAll("#g-list .row").length >= 3, null, { timeout: 5000 });
-  const rows = await popup.$$eval("#g-list .row", (rs) => rs.map((r) => ({ t: r.querySelector(".title").textContent, why: r.querySelector(".why").textContent, checked: r.querySelector("input").checked })));
+  await popup.fill("#q", "cleanup");
+  await popup.waitForFunction(() => document.querySelectorAll("#g-list .hit:not(.textonly) > .row").length >= 3, null, { timeout: 5000 });
+  const rows = await popup.$$eval("#g-list .hit:not(.textonly) > .row", (rs) => rs.map((r) => ({ t: r.querySelector(".title").textContent, why: r.querySelector(".why").textContent, checked: r.querySelector("input").checked })));
   console.log("   ", JSON.stringify(rows));
   check("content-only tab (Medium) found for 'cleanup'", rows.some((r) => r.t.includes("Memory leaks")));
   check("flights/jobs not matched", !rows.some((r) => /flights|jobs/i.test(r.t)));
   check("match explanation shown", rows.some((r) => /Mentioned/.test(r.why)));
 
-  await popup.fill("#g-query", "react -jobs");
+  await popup.fill("#q", "react -jobs");
   await popup.waitForTimeout(800);
-  const rows2 = await popup.$$eval("#g-list .row .title", (rs) => rs.map((r) => r.textContent));
+  const rows2 = await popup.$$eval("#g-list .hit:not(.textonly) .title", (rs) => rs.map((r) => r.textContent));
   check("exclude -jobs works", rows2.length > 0 && !rows2.some((t) => /jobs/i.test(t)), rows2.join(" | "));
 
-  await popup.fill("#g-query", "kubernetes");
+  await popup.fill("#q", "kubernetes");
   await popup.waitForTimeout(800);
-  const rows3 = await popup.$$eval("#g-list .row .title", (rs) => rs.map((r) => r.textContent));
+  const rows3 = await popup.$$eval("#g-list .hit:not(.textonly) .title", (rs) => rs.map((r) => r.textContent));
   check("SPA content indexed after render", rows3.includes("Notes app"), rows3.join(" | "));
 
   // ---- Group + undo
-  await popup.fill("#g-query", "flight|hotel");
+  await popup.fill("#q", "flight|hotel");
   await popup.waitForTimeout(800);
   await popup.fill("#g-name", "Trip");
   await popup.click("#g-go");
@@ -85,39 +85,41 @@ const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ?
     return out;
   });
   check("group 'Trip' created with flights tab", grp.some((g) => g.title === "Trip" && g.tabs.some((t) => /flights/i.test(t))), JSON.stringify(grp));
-  check("status message shown", /Trip/.test(await popup.textContent("#g-status")));
-  await popup.click("#g-undo");
+  check("status message shown", /Trip/.test(await popup.textContent("#status")));
+  await popup.click("#undo");
   await popup.waitForTimeout(500);
   const grpAfter = await sw.evaluate(async () => (await chrome.tabGroups.query({})).length);
   check("undo removes the group", grpAfter === 0, "groups: " + grpAfter);
 
   // ---- Find
-  await popup.click("#tab-find");
-  await popup.fill("#f-query", "cleanup");
-  await popup.waitForFunction(() => /match/.test(document.querySelector("#f-summary").textContent) && !/searching/.test(document.querySelector("#f-summary").textContent), null, { timeout: 6000 });
-  const summary = await popup.textContent("#f-summary");
-  const fr = await popup.$$eval("#f-list .hit", (rs) => rs.map((r) => ({ t: r.querySelector(".title").textContent, n: r.querySelector(".count").textContent, snips: r.querySelectorAll(".snip").length })));
+  // ---- Find (same box: text matches sit under each tab)
+  const hits = () => popup.$$eval("#g-list .hit", (rs) => rs.map((r) => ({ t: r.querySelector(".title").textContent, n: parseInt((r.querySelector(".why .count") || {}).textContent, 10) || 0, snips: r.querySelectorAll(".snip").length })).filter((r) => r.n));
+  await popup.fill("#q", "");
+  await popup.fill("#q", "cleanup");
+  await popup.waitForFunction(() => /text match/.test(document.querySelector("#r-summary").textContent) && !/searching/.test(document.querySelector("#r-summary").textContent), null, { timeout: 6000 });
+  const summary = await popup.textContent("#r-summary");
+  const fr = await hits();
   console.log("   ", summary, JSON.stringify(fr));
   const react = fr.find((r) => r.t.startsWith("Using the Effect"));
-  check("Find counts visible matches only (react page: 2, hidden/script skipped)", react && react.n === "2", react && react.n);
-  check("Find spans inline tags (<b>clean</b>up)", react && react.n === "2");
+  check("Find counts visible matches only (react page: 2, hidden/script skipped)", react && react.n === 2, react && react.n);
+  check("Find spans inline tags (<b>clean</b>up)", react && react.n === 2);
   check("Find lists 3 tabs", fr.length === 3, fr.length + "");
 
   await popup.click("#f-case");
   await popup.waitForTimeout(900);
-  check("toggle case-sensitive still finds lowercase", (await popup.$$("#f-list .hit")).length === 3);
+  check("toggle case-sensitive still finds lowercase", (await hits()).length === 3);
   await popup.click("#f-case");
 
   await popup.click("#f-regex");
-  await popup.fill("#f-query", "(unclosed");
+  await popup.fill("#q", "(unclosed");
   await popup.waitForTimeout(600);
-  check("invalid regex shows error", /isn't valid/.test(await popup.textContent("#f-status")));
+  check("invalid regex shows error", /isn't valid/.test(await popup.textContent("#status")));
   await popup.click("#f-regex");
-  await popup.fill("#f-query", "cleanup");
+  await popup.fill("#q", "cleanup");
   await popup.waitForTimeout(1200);
 
   // reveal: click the 2nd snippet of the react tab
-  const snips = await popup.$$("#f-list .hit:has-text('Using the Effect') .snip");
+  const snips = await popup.$$("#g-list .hit:has-text('Using the Effect') .snip");
   await snips[1].click();
   await pages.react.waitForSelector("[data-tablens=find-bar]", { state: "attached", timeout: 5000 });
   await pages.react.waitForTimeout(300);
@@ -152,14 +154,13 @@ const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ?
   const soId = await sw.evaluate(async () => (await chrome.tabs.query({ title: "How to clean up*" }))[0].id);
   await popup.bringToFront();
   await sw.evaluate(async (id) => { const all = await chrome.tabs.query({}); const other = all.find((t) => t.id !== id); await chrome.tabs.update(other.id, { active: true }); await chrome.tabs.discard(id); }, soId);
-  await popup.fill("#f-query", "listener");
+  await popup.fill("#q", "listener");
   await popup.waitForTimeout(1500);
-  const cached = await popup.$$eval("#f-list .hit", (rs) => rs.map((r) => r.textContent));
+  const cached = await popup.$$eval("#g-list .hit", (rs) => rs.map((r) => r.textContent));
   check("discarded tab searched from saved text", cached.some((t) => /Asleep, text saved/.test(t) && /Stack Overflow/.test(t)), cached.join(" || ").slice(0, 200));
 
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-popup-find.png") });
-  await popup.click("#tab-group");
-  await popup.fill("#g-query", "react");
+  await popup.fill("#q", "react");
   await popup.waitForTimeout(900);
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-popup-group.png") });
 
@@ -167,8 +168,7 @@ const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ?
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-popup-settings.png") });
   await popup.click("#s-back");
   await popup.emulateMedia({ colorScheme: "dark" });
-  await popup.click("#tab-find");
-  await popup.fill("#f-query", "cleanup");
+  await popup.fill("#q", "cleanup");
   await popup.waitForTimeout(1200);
   await popup.screenshot({ path: path.join(os.tmpdir(), "tablens-popup-find-dark.png") });
   check("no errors in worker/popup", errors.length === 0, errors.join(" | "));
