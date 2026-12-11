@@ -414,7 +414,7 @@ New groups get an editable label that grows with its text.
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 brings it to 38 (see Y1).
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 brings it to 40 (see Y1).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 
@@ -456,12 +456,19 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 **X5. Group details page (B3).** Opened by right-clicking a chip on Home, or clicking a group in Settings. It has the label, tab count, Chrome's 9 colours as dots, rules as chips (× removes one, the box after them adds one on Enter), the group's open tabs (click to switch, × takes it out of the group), "N more tabs match · Add" when TabLens has a suggestion for this group, and Forget group.
 - Only remembered groups have details, since rules and colour belong to the remembered group. An open group that isn't remembered (no name, or 1 tab) still has a chip.
 - *Why right-click:* a chip's click already does the most common thing. *Revisit* if people don't find it; Settings is the visible path.
+- *Changed in v0.3.0:* it also says which sites the group was learned from (see X8).
 
 **X6. One status line and one Undo, at the bottom, for every view.** Settings is the gear next to it.
+
+**X8. Settings rows show only the name, the rule count and a › arrow; the sites moved to the details page.**
+- Each row in "Your groups" was a label plus "2 rules · used 2 min ago · site, site, site". The label shrank when the line was long (a cut-off "telegram"), and the grey text started at a different place on every row.
+- Now the label never shrinks (cut with "…" past 180 px), the rule count sits right-aligned in one column (hidden when 0), and a › says the row opens the group.
+- "Used … ago" is dropped: it only drives the 180-day clean-up (R3) and nothing can be done with it here. The 3 top sites move to the details page as "Learned from: …", next to the rules they help explain. They are now sorted by how many of the group's tabs used each site.
+- *Why:* the row is a way into the group, not a report.
 
 **X7. `groups` returns each group's tab count and remembered-group id; `suggest` returns the list of loose tabs.** Both are needed for Home; no new storage.
 
 ## Y. Quality
 
-**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 38/38 for Phase 2 and 3: 8 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, and Settings to details and back. No console errors.
+**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 40/40 for Phase 2 and 3: 10 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, and "Learned from" on the details page. No console errors.
 

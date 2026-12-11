@@ -351,7 +351,10 @@ select.gbtn { color: var(--ink-2); }
 #s-profiles { list-style: none; margin: 0; padding: 0; }
 #s-profiles .prow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 4px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
 #s-profiles .prow:hover { background: var(--hover); }
-#s-profiles .meta2 { color: var(--ink-2); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#s-profiles .prow .label { flex: none; max-width: 180px; }
+#s-profiles .meta2 { margin-left: auto; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+#s-profiles .chev { transform: scaleX(-1); color: var(--ink-3); }
+.dsites { margin: 6px 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .check input { margin: 0; accent-color: var(--focus); }
 .keys {
   display: grid;

@@ -659,7 +659,7 @@ async function listProfiles() {
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   return profiles
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-    .map((p) => ({ id: p.id, name: p.name, color: p.color, timesSeen: p.timesSeen, lastSeenAt: p.lastSeenAt, sites: Object.keys(p.domains).slice(0, 3), rules: p.rules || [] }));
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, timesSeen: p.timesSeen, lastSeenAt: p.lastSeenAt, sites: Object.entries(p.domains).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]), rules: p.rules || [] }));
 }
 // Every group the current tab can be added to: open in this window first, then
 // remembered ones that aren't open (adding to those brings the group back).

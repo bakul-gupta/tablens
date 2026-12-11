@@ -57,6 +57,7 @@ Matching handles word forms (`classify` ≈ `classified`), one-letter typos (`cl
 Right-click a group chip on Home, or click a group in Settings:
 
 - Click a colour dot to recolour the group, open or not. It comes back in that colour next time.
+- **Learned from** lists the sites most of the group's tabs were on. Tabs from these sites are suggested for the group.
 - **Rules** are chips. **×** removes one; type in the box after them and press Enter to add one. Use `|` between choices and quotes around words that belong together, e.g. `"amazon prime"|netflix|youtube|jiohotstar`. A space means AND, so `amazon prime|netflix` would need "amazon" **and** one of the others.
 - **Tabs in this group:** click one to switch to it, **×** takes it out of the group.
 - **N more tabs match · Add** appears when TabLens suggests loose tabs for this group.
@@ -69,7 +70,7 @@ Right-click a group chip on Home, or click a group in Settings:
 
 ### Settings (⚙)
 
-The Unsorted and suggestion switches, pinned tabs, "Don't tick tabs that are already in a group", the **Minimum match** for ticking a tab, your remembered groups (each opens its details), **Forget all**, and **Clear saved page text**. `Alt+Shift+F` opens TabLens with your last search.
+The Unsorted and suggestion switches, pinned tabs, "Don't tick tabs that are already in a group", the **Minimum match** for ticking a tab, your remembered groups (name, number of rules, click to open its details), **Forget all**, and **Clear saved page text**. `Alt+Shift+F` opens TabLens with your last search.
 
 Shortcuts can be changed at `chrome://extensions/shortcuts`.
 
@@ -102,7 +103,7 @@ docs/                     usage guide, idea, design decisions
 npm test                                   # 40 unit tests, run from the repo root, no dependencies
 
 npm i -D playwright && npx playwright install chromium
-CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 60 checks
+CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 62 checks
 ```
 
 The end-to-end test loads the extension, opens fixture pages, then checks grouping, exclusion, SPA indexing, grouping + undo, Find counts, reveal + highlight + scroll, stepping across tabs, Esc, cached search on a sleeping tab, sorting Unsorted from Home, and the group details page. Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing or Chromium.

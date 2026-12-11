@@ -546,6 +546,8 @@
     show("group");
     dRules = p.rules;
     label(p.name, p.color, $("d-label"));
+    $("d-sites").textContent = p.sites.length ? "Learned from: " + p.sites.join(", ") : "";
+    $("d-sites").hidden = !p.sites.length;
     const g = gGroups.find((x) => x.open && x.profileId === id);
     $("d-count").textContent = g ? plural(g.count, "tab") + " · open" : "Closed";
     for (const b of $("d-colors").children) {
@@ -658,8 +660,9 @@
       const li = el("li");
       const b = el("button", "prow");
       b.title = "Colour, rules and tabs of " + p.name;
-      const meta = el("span", "meta2", plural(p.rules.length, "rule") + " · used " + ago(p.lastSeenAt) + (p.sites.length ? " · " + p.sites.join(", ") : ""));
-      b.append(label(p.name, p.color), meta);
+      const chev = icon("i-back");
+      chev.classList.add("chev");
+      b.append(label(p.name, p.color), el("span", "meta2", p.rules.length ? plural(p.rules.length, "rule") : ""), chev);
       b.addEventListener("click", () => openDetails(p.id));
       li.appendChild(b);
       ul.appendChild(li);
