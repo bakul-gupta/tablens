@@ -76,6 +76,7 @@
   function status(text, err) {
     $("status").textContent = text || "";
     $("status").classList.toggle("err", !!err);
+    $("undo").hidden = true; // Undo belongs to the action that set the message, see done()
   }
   function done(text) {
     status(text);
@@ -96,16 +97,15 @@
   let oData = { suggestions: [], loose: [], looseCount: 0 };
   let activeTab = null;
 
-  async function loadHome() {
-    const [groups, data, tabs] = await Promise.all([
-      send({ type: "groups", windowId }),
-      send({ type: "suggest", windowId }),
-      chrome.tabs.query({ active: true, windowId }),
-    ]);
+  async function loadGroups() {
+    const [groups, tabs] = await Promise.all([send({ type: "groups", windowId }), chrome.tabs.query({ active: true, windowId })]);
     gGroups = groups || [];
-    oData = Object.assign({ suggestions: [], loose: [], looseCount: 0 }, data);
     activeTab = tabs[0] || null;
     renderChips();
+  }
+  async function loadHome() {
+    const [data] = await Promise.all([send({ type: "suggest", windowId }), loadGroups()]);
+    oData = Object.assign({ suggestions: [], loose: [], looseCount: 0 }, data);
     renderSort();
   }
 
@@ -452,12 +452,12 @@
     fSeq++;
     fResults.clear();
     fProgress = null;
-    if ($("status").classList.contains("err")) status("");
-    if (!query.trim()) return renderResults();
+    if ($("status").classList.contains("err")) { $("status").textContent = ""; $("status").classList.remove("err"); }
+    if (query.trim().length < 2) return renderResults(); // 1 letter matches nearly every page
     if (!port) connect();
     port.postMessage({ type: "find", id: fSeq, query, opts: Object.assign({}, fOpts), scope: $("f-scope").value, windowId });
     chrome.storage.local.set({ lastFind: { query, opts: fOpts } });
-  }, 150);
+  }, 300);
 
   async function revealMatch(tabId, index) {
     const r = await send({ type: "reveal", tabId, index, query: $("q").value, opts: Object.assign({}, fOpts), order: fOrder });
@@ -583,7 +583,9 @@
         x.setAttribute("aria-label", "Take " + (t.title || "this tab") + " out of the group");
         x.addEventListener("click", async (e) => {
           e.stopPropagation();
-          await chrome.tabs.ungroup(t.id);
+          const r = await send({ type: "ungroup", tabId: t.id });
+          if (!r || !r.ok) status((r && r.error) || "Couldn't take that tab out.", true);
+          else done("Took “" + (t.title || "the tab") + "” out of “" + r.group + "”.");
           await loadHome();
           openDetails(id);
         });
@@ -618,7 +620,9 @@
     b.addEventListener("click", async () => {
       const r = await send({ type: "recolorProfile", id: dId, color: c });
       if (!r || !r.ok) return status((r && r.error) || "Couldn't change the colour.", true);
-      await loadHome();
+      for (const sg of oData.suggestions) if (sg.profileId === dId) sg.color = c; // a colour changes no suggestion, only its dot
+      renderSort();
+      await loadGroups();
       openDetails(dId);
     });
     $("d-colors").appendChild(b);
@@ -676,10 +680,15 @@
   $("settings-btn").addEventListener("click", () => (view === "settings" ? showQueryView() : openSettings()));
   $("s-back").addEventListener("click", showQueryView);
   $("s-pinned").addEventListener("change", (e) => { settings.skipPinned = e.target.checked; send({ type: "setSettings", patch: { skipPinned: e.target.checked } }); });
-  $("s-manual").addEventListener("change", (e) => { settings.respectManualGroups = e.target.checked; send({ type: "setSettings", patch: { respectManualGroups: e.target.checked } }); });
+  $("s-manual").addEventListener("change", (e) => {
+    settings.respectManualGroups = e.target.checked;
+    send({ type: "setSettings", patch: { respectManualGroups: e.target.checked } });
+    renderResults();
+  });
   $("g-threshold").addEventListener("input", () => {
     settings.threshold = Number($("g-threshold").value);
     $("g-threshold-val").textContent = settings.threshold;
+    renderResults();
   });
   $("g-threshold").addEventListener("change", () => send({ type: "setSettings", patch: { threshold: settings.threshold } }));
   $("s-clear").addEventListener("click", async () => {
@@ -696,7 +705,6 @@
     const r = await send({ type: "undo" });
     if (r && r.ok) status("Undone. " + (r.restored === 1 ? "The tab is back where it was." : "The " + r.restored + " tabs are back where they were."));
     else status((r && r.error) || "Nothing to undo.", true);
-    $("undo").hidden = true;
     await refresh();
     if (view === "group") openDetails(dId);
   });
@@ -722,10 +730,7 @@
     $("f-regex").setAttribute("aria-pressed", String(fOpts.regex));
 
     const undo = await send({ type: "getUndo" });
-    if (undo && Date.now() - undo.at < 5 * 60 * 1000) {
-      status("Last change: “" + undo.title + "”.");
-      $("undo").hidden = false;
-    }
+    if (undo && Date.now() - undo.at < 5 * 60 * 1000) done("Last change: “" + undo.title + "”.");
 
     // Alt+Shift+F opens with the last search
     const { openMode } = await chrome.storage.session.get("openMode");

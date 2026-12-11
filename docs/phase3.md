@@ -80,3 +80,10 @@ Built as described above.
 **Waits**
 - Screens B1 (group cards), C1 and C2 (side panel) from the mockups.
 - Dark-mode polish of the new chips and details page beyond the shared colour variables.
+
+**Added in v0.3.1** (fixes from a review, see decisions X9 to X13)
+- Undo shows only next to a move it can undo.
+- Forget sticks while the group stays open, until you group under that name with TabLens again.
+- Changing the minimum match or "Don't tick tabs already in a group" redraws the results at once.
+- The text scan waits for a pause in typing and skips 1-letter queries; suggestions read page data once.
+- Taking a tab out of a group in details can be undone.

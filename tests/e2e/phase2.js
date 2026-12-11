@@ -120,6 +120,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const undone = [await groupOf(pages.f2), await groupOf(pages.k1), await groupOf(pages.w)];
   check("Undo puts them back in Unsorted", undone.every((g) => g === "Unsorted"), JSON.stringify(undone));
 
+  // 5b. one row's button moves only that tab
+  const tripRow = popup.locator("#o-list .loose", { has: popup.locator("button.gbtn", { hasText: /^Trip$/ }) }).first();
+  await tripRow.waitFor();
+  await tripRow.locator("button.gbtn").click();
+  await sleep(1000);
+  const oneMoved = [await groupOf(pages.f2), await groupOf(pages.h2)];
+  check("a row's group button moves only that tab", oneMoved.filter((g) => g === "Trip").length === 1 && oneMoved.includes("Unsorted"), JSON.stringify(oneMoved));
+  check("the move can be undone", await popup.isVisible("#undo"));
+  await popup.click("#undo");
+  await sleep(1000);
+  check("Undo puts that one tab back", [await groupOf(pages.f2), await groupOf(pages.h2)].every((g) => g === "Unsorted"));
+
   // 6. sort again, then a new travel tab is suggested for the open Trip group
   await popup.waitForSelector("#o-all:not([hidden])");
   await popup.click("#o-all");
@@ -153,6 +165,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const ticked = await popup.$$eval("#g-list .hit:not(.textonly) > .row", (rs) => rs.filter((r) => /deals this weekend/.test(r.textContent)).map((r) => r.querySelector("input").checked));
   check("tabs in Unsorted aren't treated as hand-made groups", ticked[0] === true, JSON.stringify(ticked));
 
+  // 9a. raising the minimum match in Settings redraws the results at once
+  const tickedNow = () => popup.$$eval("#g-list .hit:not(.textonly) > .row input", (cs) => cs.filter((c) => c.checked).length);
+  const before = await tickedNow();
+  await popup.click("#settings-btn");
+  await popup.$eval("#g-threshold", (r) => { r.value = 100; r.dispatchEvent(new Event("input")); });
+  await popup.click("#s-back");
+  const after100 = await tickedNow();
+  check("raising the minimum match unticks weaker results straight away", before > after100, before + " -> " + after100);
+  await popup.$eval("#g-threshold", (r) => { r.value = 35; r.dispatchEvent(new Event("input")); r.dispatchEvent(new Event("change")); });
+
   // 9b. "Add this tab to" loads every open and remembered group, and adds a tab by group id
   const groups = await msg({ type: "groups", windowId });
   await popup.fill("#q", "");
@@ -183,6 +205,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("the edited rule (a phrase as an alternative) is used for suggestions", !!editedSugg && editedSugg.reasons[0] === "Matches your rule “" + RULE + "”", JSON.stringify(editedSugg && editedSugg.reasons));
   await sunny.close();
 
+  // 9d. Forget sticks while the group stays open
+  const k8sP = (await msg({ type: "profiles" })).find((p) => /kubernetes|deployment/i.test(p.name));
+  const k1Id = await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, pages.k1.url());
+  await msg({ type: "forgetProfile", id: k8sP.id });
+  await sw.evaluate(async (id) => { const t = await chrome.tabs.get(id); await chrome.tabGroups.update(t.groupId, { collapsed: true }); await chrome.tabGroups.update(t.groupId, { collapsed: false }); }, k1Id);
+  await sleep(3800);
+  check("a forgotten group isn't learned back while it stays open", !(await msg({ type: "profiles" })).some((p) => p.name === k8sP.name));
+  await msg({ type: "group", tabIds: [k1Id], title: k8sP.name, color: "blue", windowId });
+  await sleep(3800);
+  check("grouping under that name again with TabLens remembers it again", (await msg({ type: "profiles" })).some((p) => p.name === k8sP.name));
+
   // 10. group details: right-click a chip; rules as chips; colour; settings list
   await popup.reload();
   await popup.waitForSelector("#h-chips .chip");
@@ -195,11 +228,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await popup.fill("#d-rule", "hulu");
   await popup.press("#d-rule", "Enter");
   await popup.waitForFunction(() => [...document.querySelectorAll("#d-rules .chip.rule")].some((c) => c.textContent === "hulu"));
+  check("a rule edit doesn't offer Undo (it can't undo it)", !(await popup.isVisible("#undo")));
   check("a rule typed in details is saved", (await msg({ type: "profiles" })).find((p) => p.name === "Weather").rules.includes("hulu"));
   await popup.click("#d-rules .chip.rule:has-text('hulu') .chipx");
   await popup.waitForFunction(() => ![...document.querySelectorAll("#d-rules .chip.rule")].some((c) => c.textContent === "hulu"));
   check("× on a rule chip removes it", !(await msg({ type: "profiles" })).find((p) => p.name === "Weather").rules.includes("hulu"));
   check("details list the group's open tabs", (await popup.$$("#d-tabs li")).length >= 1);
+  await popup.click("#d-tabs li .iconbtn");
+  await sleep(600);
+  const outNow = await sw.evaluate((id) => chrome.tabs.get(id).then((t) => t.groupId), wId);
+  check("× takes a tab out of the group, with Undo offered", outNow === -1 && (await popup.isVisible("#undo")) && /Took/.test(await popup.textContent("#status")), await popup.textContent("#status"));
+  await popup.click("#undo");
+  await sleep(800);
+  const backIn = await sw.evaluate(async (id) => { const t = await chrome.tabs.get(id); return t.groupId === -1 ? null : (await chrome.tabGroups.get(t.groupId)).title; }, wId);
+  check("Undo puts it back in its group", backIn === "Weather", backIn);
+  await popup.waitForSelector("#view-group:not([hidden])");
   await popup.click("#d-colors button[data-color=orange]");
   await sleep(500);
   const weatherLive = await sw.evaluate(async () => (await chrome.tabGroups.query({})).filter((g) => g.title === "Weather").map((g) => g.color));

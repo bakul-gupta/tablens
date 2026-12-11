@@ -1,4 +1,4 @@
-# TabLens: decision log (v0.3.0)
+# TabLens: decision log (v0.3.1)
 
 Every decision taken while building the first draft from `idea.md`, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
@@ -323,6 +323,7 @@ Unsorted itself is never remembered.
 *Known quirk:* Undo followed by Bring back again counts as another visit, so "Used 3 times" can overcount.
 
 **R3. Forgetting:** profiles unseen for 180 days are dropped, with at most 100 kept. Settings has Forget per group and Forget all. Profiles never include page text or full URLs.
+*Changed in v0.3.1:* Forget now sticks while the group stays open (see X10).
 
 **R4. Profile updates also run through a one-at-a-time queue**, so a snapshot and an accept/dismiss never overwrite each other.
 
@@ -414,7 +415,7 @@ New groups get an editable label that grows with its text.
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 brings it to 40 (see Y1).
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 and v0.3.1 bring it to 49 (see Y1).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 
@@ -449,7 +450,8 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 *Trade-off:* renaming a new group before creating it is gone. Rename it in Chrome's tab strip; TabLens remembers the new name. Per-tab tick boxes inside a suggestion are gone too: each tab has its own button instead.
 
 **X3. Group and Find share one list.** Each keystroke runs both. Ranked tabs come first (tick boxes, score, where it matched); the exact text matches show under the tab they belong to, and click through to the page as before. Tabs that only have the text (another window, or a regex) come last, under "Other tabs with the text", without a tick box. **Enter** groups the ticked tabs, or jumps to the first text match if none are ticked.
-*Why:* the two boxes usually got the same words. *Trade-off:* every keystroke does both searches; both were already debounced and fast enough at 100+ tabs.
+*Why:* the two boxes usually got the same words. *Trade-off:* every keystroke does both searches.
+*Changed in v0.3.1:* the text scan waits longer and skips 1-letter queries (see X11).
 
 **X4. "Weaker matches" line instead of the slider.** Tabs under the minimum match sit below a dashed line, unticked, with **Tick all**. The slider itself moved to Settings.
 
@@ -459,6 +461,7 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 - *Changed in v0.3.0:* it also says which sites the group was learned from (see X8).
 
 **X6. One status line and one Undo, at the bottom, for every view.** Settings is the gear next to it.
+*Changed in v0.3.1:* Undo only shows next to the message of an action it can undo (see X9).
 
 **X8. Settings rows show only the name, the rule count and a › arrow; the sites moved to the details page.**
 - Each row in "Your groups" was a label plus "2 rules · used 2 min ago · site, site, site". The label shrank when the line was long (a cut-off "telegram"), and the grey text started at a different place on every row.
@@ -466,9 +469,25 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 - "Used … ago" is dropped: it only drives the 180-day clean-up (R3) and nothing can be done with it here. The 3 top sites move to the details page as "Learned from: …", next to the rules they help explain. They are now sorted by how many of the group's tabs used each site.
 - *Why:* the row is a way into the group, not a report.
 
+**X9. Undo shows only with the action it undoes (v0.3.1).** Any other message (rules saved, forgot a group, a dismissed suggestion, an error) hides it.
+- *Why:* "Rules saved. Undo" offered to undo a rule edit, but Undo only ever reverts the last tab move. Rule edits, Forget and dismissals have no undo.
+
+**X10. Forget remembers the name, so an open group isn't learned straight back (v0.3.1).**
+- Before, forgetting an open group and then touching it (adding a tab, collapsing it) re-created it within 3 s, without its rules.
+- Now the name goes on a `forgotten` list (local storage, at most 200) that the snapshot skips. Grouping under that name again with TabLens takes it off the list and snapshots the group straight away, since Chrome sends no event when nothing moved.
+- Groups made by hand in Chrome under a forgotten name are not learned until then. *Revisit* if people expect hand-made groups to come back on their own.
+
+**X11. The text scan waits for a pause (300 ms) and needs 2 or more characters (v0.3.1).** Ranking tabs reads saved text and stays at 130 ms.
+- *Why:* since the box runs both searches, every keystroke ran a script in every open tab, even when you only wanted to group. A 1-letter query matches nearly every page.
+
+**X12. Lighter refreshes (v0.3.1).** Suggestions reuse the page data already read for comparing tabs when checking rules (it was read twice). A colour change reloads only the group chips, not the suggestions; the Unsorted rows just repaint their dots.
+- Unused fields were dropped: `tabCount` from search, `lastSeenAt` on suggestions, `timesSeen` and `lastSeenAt` in the group list.
+
+**X13. Taking a tab out of a group in details can be undone (v0.3.1).** It goes through the worker (`ungroup`), which records where the tab was, like every other move. Settings changes that decide ticks (minimum match, "Don't tick tabs already in a group") redraw the results at once.
+
 **X7. `groups` returns each group's tab count and remembered-group id; `suggest` returns the list of loose tabs.** Both are needed for Home; no new storage.
 
 ## Y. Quality
 
-**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 40/40 for Phase 2 and 3: 10 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, and "Learned from" on the details page. No console errors.
+**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 49/49 for Phase 2 and 3: 19 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, "Learned from" on the details page, a row's button moving only its tab (and Undo), taking a tab out in details (and Undo), no Undo after a rule edit, Forget sticking while the group is open, and the minimum match redrawing results. No console errors.
 

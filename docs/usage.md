@@ -1,4 +1,4 @@
-# TabLens (v0.3.0)
+# TabLens (v0.3.1)
 
 Group Chrome tabs by what they're **about**, and **find any text across all open tabs**.
 Static and on-device: no AI agent, no server, no API key, no network requests.
@@ -33,7 +33,7 @@ Open TabLens with the toolbar icon or `Alt+Shift+G`. It opens on **Home**: one s
 ### Search: group by topic and find text, in one box (`Alt+Shift+G`, then type)
 
 - Type a topic. Every tab in this window that mentions it in the **title, address, description, headings or page text** appears with a 0 to 100 score and a note on where it matched ("In title and address", "Mentioned 14 times", "Opened from a match").
-- Under each tab, the **exact text** it contains, with highlighted snippets and a count. **Click a snippet** to switch to that tab, scroll to that match and highlight it. Tabs that only contain the text (for example in another window) come last, under "Other tabs with the text".
+- Under each tab, the **exact text** it contains (from 2 characters on), with highlighted snippets and a count. **Click a snippet** to switch to that tab, scroll to that match and highlight it. Tabs that only contain the text (for example in another window) come last, under "Other tabs with the text".
 - Strong matches are ticked. Weaker ones sit under a **Weaker matches** line; **Tick all** ticks them. Click any row to tick or untick it.
 - The coloured label at the bottom is a live preview of the group Chrome will draw. Rename it, pick a colour, then press **Group N tabs** (or Enter). If nothing is ticked, Enter jumps to the first text match instead. **Undo** puts everything back.
 - The copy button copies the ticked tabs (or all tabs with the text) as Markdown links, with a snippet from each.
@@ -59,9 +59,9 @@ Right-click a group chip on Home, or click a group in Settings:
 - Click a colour dot to recolour the group, open or not. It comes back in that colour next time.
 - **Learned from** lists the sites most of the group's tabs were on. Tabs from these sites are suggested for the group.
 - **Rules** are chips. **×** removes one; type in the box after them and press Enter to add one. Use `|` between choices and quotes around words that belong together, e.g. `"amazon prime"|netflix|youtube|jiohotstar`. A space means AND, so `amazon prime|netflix` would need "amazon" **and** one of the others.
-- **Tabs in this group:** click one to switch to it, **×** takes it out of the group.
+- **Tabs in this group:** click one to switch to it, **×** takes it out of the group (**Undo** puts it back).
 - **N more tabs match · Add** appears when TabLens suggests loose tabs for this group.
-- **Forget group** removes what TabLens remembers (name, colour, sites, words, rules). The group itself stays open.
+- **Forget group** removes what TabLens remembers (name, colour, sites, words, rules). The group itself stays open, and TabLens won't learn it again until you group tabs under that name with TabLens.
 
 ### On the page
 
@@ -103,7 +103,7 @@ docs/                     usage guide, idea, design decisions
 npm test                                   # 40 unit tests, run from the repo root, no dependencies
 
 npm i -D playwright && npx playwright install chromium
-CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 62 checks
+CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 71 checks
 ```
 
 The end-to-end test loads the extension, opens fixture pages, then checks grouping, exclusion, SPA indexing, grouping + undo, Find counts, reveal + highlight + scroll, stepping across tabs, Esc, cached search on a sleeping tab, sorting Unsorted from Home, and the group details page. Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing or Chromium.

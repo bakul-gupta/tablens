@@ -198,7 +198,7 @@ async function preview({ query, windowId }) {
   let tabs = await chrome.tabs.query({ windowId });
   if (settings.skipPinned) tabs = tabs.filter((t) => !t.pinned);
   const q = TL.parseQuery(query, settings.synonyms);
-  if (q.empty) return { items: [], label: "", tabCount: tabs.length };
+  if (q.empty) return { items: [], label: "" };
   const docs = await buildDocs(tabs);
   const scored = TL.scoreDocs(q, docs, { threshold: settings.threshold });
   const groups = await chrome.tabGroups.query({ windowId });
@@ -225,7 +225,7 @@ async function preview({ query, windowId }) {
       inInbox: !!g && isInbox(g, settings),
     };
   });
-  return { items, label: q.label, tabCount: tabs.length };
+  return { items, label: q.label };
 }
 
 // ---------------------------------------------------------------- grouping + undo
@@ -275,6 +275,8 @@ async function groupTabs({ tabIds, groupId, title, color, windowId, query }) {
   const prev = await prevOf(tabs);
   const r = await moveIntoGroup(tabs, { groupId, title, color, windowId });
   await saveUndo(prev, r.name);
+  await unforget(r.name);
+  scheduleSnapshot(r.groupId); // Chrome sends no event if the tabs were already in this group
   if (query && query.trim()) await saveRule(r.name, color, r.groupId, query.trim());
   return { ok: true, groupId: r.groupId, count: tabs.length, skipped, created: r.created };
 }
@@ -542,7 +544,7 @@ async function vectorsFor(tabs) {
   const byId = new Map(docs.map((d) => [d.id, d]));
   const vectors = {};
   for (const t of tabs) if (byId.has(t.id)) vectors[t.id] = TL.vectorFor(byId.get(t.id), idf);
-  return vectors;
+  return { vectors, docs: tabs.map((t) => byId.get(t.id)).filter(Boolean) };
 }
 
 async function snapshotGroup(groupId) {
@@ -554,7 +556,9 @@ async function snapshotGroup(groupId) {
   if (!win || win.incognito) return;
   const members = (await chrome.tabs.query({ groupId })).filter((t) => isWebUrl(t.url));
   if (members.length < 2) return;
-  const vectors = await vectorsFor(members);
+  const { forgotten = [] } = await chrome.storage.local.get("forgotten");
+  if (forgotten.includes(nameKey(g.title))) return; // the user said Forget: don't learn it back
+  const { vectors } = await vectorsFor(members);
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   TL.upsertProfile(profiles, { name: g.title, color: g.color, groupId, snap: TL.snapshot(members, vectors), now: Date.now() });
   await chrome.storage.local.set({ profiles: TL.pruneProfiles(profiles, Date.now()) });
@@ -591,11 +595,11 @@ async function getSuggestions({ windowId }) {
   };
   if (!s.suggestEnabled || !loose.length) return out;
 
-  const vectors = await vectorsFor(loose);
+  const { vectors, docs } = await vectorsFor(loose);
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   const { dismissed = [] } = await chrome.storage.session.get("dismissed");
   const openGroups = groups.filter((g) => !inboxIds.has(g.id) && (g.title || "").trim());
-  const ruled = profiles.some((p) => p.rules && p.rules.length) ? TL.ruleMatches(await buildDocs(loose), profiles, s.synonyms) : null;
+  const ruled = profiles.some((p) => p.rules && p.rules.length) ? TL.ruleMatches(docs, profiles, s.synonyms) : null;
   const list = TL.suggest({
     loose, vectors, profiles, openGroups, ruled,
     dismissed: new Set(dismissed),
@@ -604,7 +608,7 @@ async function getSuggestions({ windowId }) {
   });
   const used = new Set(groups.map((g) => g.color));
   out.suggestions = list.map((x) => ({
-    id: x.id, kind: x.kind, profileId: x.profileId, groupId: x.groupId, lastSeenAt: x.lastSeenAt || null,
+    id: x.id, kind: x.kind, profileId: x.profileId, groupId: x.groupId,
     name: x.name,
     color: x.color || PALETTE.find((c) => !used.has(c) && c !== "grey") || "blue",
     reasons: x.reasons,
@@ -659,7 +663,7 @@ async function listProfiles() {
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   return profiles
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-    .map((p) => ({ id: p.id, name: p.name, color: p.color, timesSeen: p.timesSeen, lastSeenAt: p.lastSeenAt, sites: Object.entries(p.domains).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]), rules: p.rules || [] }));
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, sites: Object.entries(p.domains).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]), rules: p.rules || [] }));
 }
 // Every group the current tab can be added to: open in this window first, then
 // remembered ones that aren't open (adding to those brings the group back).
@@ -708,9 +712,28 @@ async function setRules({ id, rules }) {
 }
 async function forgetProfile({ id }) {
   return profileQueue(async () => {
-    const { profiles = [] } = await chrome.storage.local.get("profiles");
-    await chrome.storage.local.set({ profiles: id ? profiles.filter((p) => p.id !== id) : [] });
+    const { profiles = [], forgotten = [] } = await chrome.storage.local.get(["profiles", "forgotten"]);
+    const gone = profiles.filter((p) => !id || p.id === id).map((p) => nameKey(p.name));
+    await chrome.storage.local.set({
+      profiles: id ? profiles.filter((p) => p.id !== id) : [],
+      forgotten: [...new Set([...gone, ...forgotten])].slice(0, 200),
+    });
   }).then(() => ({ ok: true }));
+}
+const nameKey = (name) => (name || "").trim().toLowerCase();
+async function unforget(name) {
+  const { forgotten = [] } = await chrome.storage.local.get("forgotten");
+  if (forgotten.includes(nameKey(name))) await chrome.storage.local.set({ forgotten: forgotten.filter((k) => k !== nameKey(name)) });
+}
+
+// Take one tab out of its group, recorded for Undo like every other move.
+async function ungroupTab({ tabId }) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.groupId === -1) return { ok: false, error: "That tab isn't in a group any more." };
+  const prev = await prevOf([tab]);
+  await chrome.tabs.ungroup(tabId);
+  await saveUndo(prev, prev[0].groupTitle || "the group");
+  return { ok: true, group: prev[0].groupTitle };
 }
 
 // ---------------------------------------------------------------- messages + commands
@@ -733,6 +756,7 @@ const handlers = {
   forgetProfile: (m) => forgetProfile(m),
   recolorProfile: (m) => recolorProfile(m),
   setRules: (m) => setRules(m),
+  ungroup: (m) => ungroupTab(m),
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
