@@ -87,3 +87,5 @@ Built as described above.
 - Changing the minimum match or "Don't tick tabs already in a group" redraws the results at once.
 - The text scan waits for a pause in typing and skips 1-letter queries; suggestions read page data once.
 - Taking a tab out of a group in details can be undone.
+
+**Added in v0.3.1:** Undo keeps the last 5 moves, and a Redo button walks them forward again (`Cmd/Ctrl+Z`, `Shift+Cmd/Ctrl+Z`). See decision X14.

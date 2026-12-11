@@ -72,15 +72,23 @@
     return l;
   }
 
-  // One status line and one Undo for every view.
+  // One status line for every view; Undo and Redo sit next to it and name what they'd change.
   function status(text, err) {
     $("status").textContent = text || "";
     $("status").classList.toggle("err", !!err);
-    $("undo").hidden = true; // Undo belongs to the action that set the message, see done()
+  }
+  async function loadHistory() {
+    const h = (await send({ type: "history" })) || {};
+    for (const [id, verb] of [["undo", "Undo"], ["redo", "Redo"]]) {
+      const b = $(id);
+      b.disabled = !h[id];
+      b.title = h[id] ? verb + " “" + h[id] + "”" + (id === "undo" && h.undoCount > 1 ? " (" + h.undoCount + " steps kept)" : "") : "Nothing to " + id;
+      b.setAttribute("aria-label", b.title);
+    }
   }
   function done(text) {
     status(text);
-    $("undo").hidden = false;
+    loadHistory();
   }
 
   // ------------------------------------------------------------ views
@@ -701,12 +709,26 @@
     if ($("q").value.trim()) runPreview();
     await loadHome();
   }
-  $("undo").addEventListener("click", async () => {
-    const r = await send({ type: "undo" });
-    if (r && r.ok) status("Undone. " + (r.restored === 1 ? "The tab is back where it was." : "The " + r.restored + " tabs are back where they were."));
-    else status((r && r.error) || "Nothing to undo.", true);
+  async function step(type) {
+    const r = await send({ type });
+    if (r && r.ok) status((type === "undo" ? "Undid “" : "Redid “") + r.title + "”. " + (r.restored === 1 ? "1 tab moved." : r.restored + " tabs moved."));
+    else status((r && r.error) || "Nothing to " + type + ".", true);
+    loadHistory();
     await refresh();
     if (view === "group") openDetails(dId);
+  }
+  $("undo").addEventListener("click", () => step("undo"));
+  $("redo").addEventListener("click", () => step("redo"));
+  // Cmd/Ctrl+Z undoes, Shift+Cmd/Ctrl+Z (or Ctrl+Y) redoes, unless you're editing text
+  document.addEventListener("keydown", (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k !== "z" && k !== "y") return;
+    const t = e.target;
+    if (t.matches && t.matches("input[type=text], input[type=search], textarea") && t.value) return;
+    e.preventDefault();
+    const type = k === "y" || e.shiftKey ? "redo" : "undo";
+    if (!$(type).disabled) step(type);
   });
 
   (async function init() {
@@ -729,8 +751,7 @@
     $("f-word").setAttribute("aria-pressed", String(fOpts.wholeWord));
     $("f-regex").setAttribute("aria-pressed", String(fOpts.regex));
 
-    const undo = await send({ type: "getUndo" });
-    if (undo && Date.now() - undo.at < 5 * 60 * 1000) done("Last change: “" + undo.title + "”.");
+    loadHistory();
 
     // Alt+Shift+F opens with the last search
     const { openMode } = await chrome.storage.session.get("openMode");

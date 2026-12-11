@@ -264,8 +264,42 @@ async function moveIntoGroup(tabs, { groupId, title, color, windowId }) {
   return { groupId: gid, created: true, name };
 }
 
-async function saveUndo(prev, title) {
-  await chrome.storage.session.set({ lastAction: { at: Date.now(), title, prev } });
+// Undo/redo history: the last 5 moves, each stored as where its tabs were before.
+// Undoing a move records where the tabs are now, so Redo can put them back.
+const HISTORY = 5;
+const historyQueue = (() => {
+  let chain = Promise.resolve();
+  return (fn) => (chain = chain.then(fn, fn));
+})();
+async function getHistory() {
+  const { history } = await chrome.storage.session.get("history");
+  return history || { undo: [], redo: [] };
+}
+function saveUndo(prev, title) {
+  return historyQueue(async () => {
+    const h = await getHistory();
+    h.undo = [...h.undo, { at: Date.now(), title, prev }].slice(-HISTORY);
+    h.redo = []; // a new move starts a new branch
+    await chrome.storage.session.set({ history: h });
+  });
+}
+// from = "undo" or "redo": take its newest entry, restore it, and record the inverse on the other side.
+function stepHistory(from) {
+  const to = from === "undo" ? "redo" : "undo";
+  return historyQueue(async () => {
+    const h = await getHistory();
+    const e = h[from].pop();
+    if (!e) return { ok: false, error: from === "undo" ? "Nothing to undo." : "Nothing to redo." };
+    const r = await restore(e.prev);
+    if (r.ok) h[to] = [...h[to], { at: Date.now(), title: e.title, prev: r.before }].slice(-HISTORY);
+    await chrome.storage.session.set({ history: h });
+    return { ok: r.ok, error: r.error, restored: r.restored, title: e.title };
+  });
+}
+async function historyState() {
+  const h = await getHistory();
+  const last = (list) => (list.length ? list[list.length - 1].title : null);
+  return { undo: last(h.undo), redo: last(h.redo), undoCount: h.undo.length, redoCount: h.redo.length };
 }
 
 async function groupTabs({ tabIds, groupId, title, color, windowId, query }) {
@@ -281,19 +315,16 @@ async function groupTabs({ tabIds, groupId, title, color, windowId, query }) {
   return { ok: true, groupId: r.groupId, count: tabs.length, skipped, created: r.created };
 }
 
-async function undoLast() {
-  const { lastAction } = await chrome.storage.session.get("lastAction");
-  if (!lastAction) return { ok: false, error: "Nothing to undo." };
-  const prev = lastAction.prev;
+// Put tabs back where a snapshot says they were. Returns where they were just before, for the inverse step.
+async function restore(prev) {
   const alive = [];
+  const now = [];
   for (const p of prev) {
     const t = await chrome.tabs.get(p.tabId).catch(() => null);
-    if (t) alive.push(p);
+    if (t) { alive.push(p); now.push(t); }
   }
-  if (!alive.length) {
-    await chrome.storage.session.remove("lastAction");
-    return { ok: false, error: "Those tabs have been closed, so there is nothing to undo." };
-  }
+  if (!alive.length) return { ok: false, error: "Those tabs have been closed, so there is nothing to change." };
+  const before = await prevOf(now);
   // 1) take everything out, 2) restore original positions, 3) restore original groups
   await chrome.tabs.ungroup(alive.map((p) => p.tabId));
   for (const p of [...alive].sort((a, b) => a.index - b.index)) {
@@ -322,8 +353,7 @@ async function undoLast() {
     if (t && t.groupId !== -1) nowGrouped.push(id);
   }
   if (nowGrouped.length) await chrome.tabs.ungroup(nowGrouped).catch(() => {});
-  await chrome.storage.session.remove("lastAction");
-  return { ok: true, restored: alive.length };
+  return { ok: true, restored: alive.length, before };
 }
 
 // ---------------------------------------------------------------- find
@@ -742,8 +772,9 @@ const handlers = {
   setSettings: (m) => setSettings(m.patch),
   preview: (m) => preview(m),
   group: (m) => groupTabs(m),
-  undo: () => undoLast(),
-  getUndo: async () => (await chrome.storage.session.get("lastAction")).lastAction || null,
+  undo: () => stepHistory("undo"),
+  redo: () => stepHistory("redo"),
+  history: () => historyState(),
   reveal: (m) => reveal(m),
   "find-step-tab": (m, sender) => (sender.tab ? stepTab(sender.tab.id, m.dir) : { ok: false }),
   stats: async () => ({ indexed: await TL.store.count() }),

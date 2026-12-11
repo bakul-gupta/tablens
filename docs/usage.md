@@ -22,7 +22,7 @@ Open TabLens with the toolbar icon or `Alt+Shift+G`. It opens on **Home**: one s
   - Click the group button to move that tab there. A **New: name** button makes a new group from all the tabs that are about the same thing.
   - **×** stops that suggestion. A tab with no suggestion gets a **Pick group** menu.
   - **Sort all** does every suggestion at once.
-- **Undo** at the bottom reverts the last move, whatever it was. The ⚙ button opens Settings.
+- **Undo** and **Redo** at the bottom step back and forward through your last 5 moves (grouping, adding a tab, suggestions, Sort all, taking a tab out). Hover to see which move each would change. `Cmd/Ctrl+Z` undoes and `Shift+Cmd/Ctrl+Z` redoes. The ⚙ button opens Settings.
 
 ### Unsorted and remembered groups
 
@@ -103,7 +103,7 @@ docs/                     usage guide, idea, design decisions
 npm test                                   # 40 unit tests, run from the repo root, no dependencies
 
 npm i -D playwright && npx playwright install chromium
-CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 71 checks
+CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 76 checks
 ```
 
 The end-to-end test loads the extension, opens fixture pages, then checks grouping, exclusion, SPA indexing, grouping + undo, Find counts, reveal + highlight + scroll, stepping across tabs, Esc, cached search on a sleeping tab, sorting Unsorted from Home, and the group details page. Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing or Chromium.

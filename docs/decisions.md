@@ -15,6 +15,7 @@ Format: **Decision**, then *why*, then *trade-off / revisit when*.
 *Why:* the parser is ~60 lines, and `flight|hotel` / `-jobs` make grouping far more useful from day one.
 
 **A3. Undo covers only the last grouping action.**
+*Changed in v0.3.1:* the last 5 moves, with Redo (see X14).
 *Why:* covers the real need ("oops, wrong tabs") without building a history stack.
 
 ---
@@ -99,7 +100,7 @@ A multi-word piece from camelCase (`useEffect`) gets half credit if only some of
 **C10. If a group with the same name exists in the window, tabs are added to it** (case-insensitive) instead of creating a duplicate.
 
 **C11. How Undo restores tabs.** It takes the tabs out of the group, puts them back at their original positions, re-adds tabs to their original groups if those still exist, then removes any tab that got pulled into a neighbouring group by the move.
-The Undo link stays visible for **5 minutes** (idea.md said 10 seconds).
+The Undo link stays visible for **5 minutes** (idea.md said 10 seconds). *Changed in v0.3.1:* Undo and Redo are buttons that stay while there is history (see X14).
 *Why:* the popup often closes right after grouping, so a 10-second window would usually be missed.
 
 **C12. A small built-in synonym list** (`js`, `ts`, `py`, `ml`, `ai`, `k8s`, `db`), stored in settings with no editor yet.
@@ -415,7 +416,7 @@ New groups get an editable label that grows with its text.
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 and v0.3.1 bring it to 49 (see Y1).
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 and v0.3.1 bring it to 54 (see Y1).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 
@@ -461,7 +462,7 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 - *Changed in v0.3.0:* it also says which sites the group was learned from (see X8).
 
 **X6. One status line and one Undo, at the bottom, for every view.** Settings is the gear next to it.
-*Changed in v0.3.1:* Undo only shows next to the message of an action it can undo (see X9).
+*Changed in v0.3.1:* Undo only shows next to the message of an action it can undo (see X9). *Replaced in v0.3.1* by X14.
 
 **X8. Settings rows show only the name, the rule count and a › arrow; the sites moved to the details page.**
 - Each row in "Your groups" was a label plus "2 rules · used 2 min ago · site, site, site". The label shrank when the line was long (a cut-off "telegram"), and the grey text started at a different place on every row.
@@ -471,6 +472,7 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 
 **X9. Undo shows only with the action it undoes (v0.3.1).** Any other message (rules saved, forgot a group, a dismissed suggestion, an error) hides it.
 - *Why:* "Rules saved. Undo" offered to undo a rule edit, but Undo only ever reverts the last tab move. Rule edits, Forget and dismissals have no undo.
+*Replaced in v0.3.1:* Undo and Redo are now separate buttons whose tooltip names the move they change, so they no longer hang off the message (see X14).
 
 **X10. Forget remembers the name, so an open group isn't learned straight back (v0.3.1).**
 - Before, forgetting an open group and then touching it (adding a tab, collapsing it) re-created it within 3 s, without its rules.
@@ -485,9 +487,16 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 
 **X13. Taking a tab out of a group in details can be undone (v0.3.1).** It goes through the worker (`ungroup`), which records where the tab was, like every other move. Settings changes that decide ticks (minimum match, "Don't tick tabs already in a group") redraw the results at once.
 
+**X14. Undo history of 5 moves, and Redo (v0.3.1).**
+- Every move (grouping, Add this tab, a suggestion, Sort all, taking a tab out) is pushed onto an undo list in `storage.session`, at most 5. Undoing records where the tabs are just before, so Redo can put them back; redoing does the same in reverse. A new move empties the redo list.
+- Two icon buttons sit next to the status line, greyed out when there is nothing to do. Their tooltip names the move ("Undo “Trip” (3 steps kept)"). `Cmd/Ctrl+Z` undoes and `Shift+Cmd/Ctrl+Z` or `Ctrl+Y` redoes, unless you are typing in a field that has text.
+- Steps run one at a time through a queue, so fast clicks never undo the same move twice.
+- History lasts until Chrome closes (session storage), with no 5-minute limit; the tooltip says what each button would change. A step whose tabs were all closed is dropped with a message.
+- *Why 5:* enough to walk back a burst of sorting; each entry is a few tab positions.
+
 **X7. `groups` returns each group's tab count and remembered-group id; `suggest` returns the list of loose tabs.** Both are needed for Home; no new storage.
 
 ## Y. Quality
 
-**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 49/49 for Phase 2 and 3: 19 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, "Learned from" on the details page, a row's button moving only its tab (and Undo), taking a tab out in details (and Undo), no Undo after a rule edit, Forget sticking while the group is open, and the minimum match redrawing results. No console errors.
+**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 54/54 for Phase 2 and 3: 24 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, "Learned from" on the details page, a row's button moving only its tab (and Undo), taking a tab out in details (and Undo), no Undo after a rule edit, Forget sticking while the group is open, the minimum match redrawing results, and the undo history (5 steps, the 6th gone, Redo through all 5, a new move clearing Redo, Redo from the button). No console errors.
 
