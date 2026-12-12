@@ -91,3 +91,7 @@ Built as described above.
 **Added in v0.3.1:** Undo keeps the last 5 moves, and a Redo button walks them forward again (`Cmd/Ctrl+Z`, `Shift+Cmd/Ctrl+Z`). See decision X14.
 
 **Added in v0.3.1:** a new icon, a lens inside a browser tab. See decision X15.
+
+**Added in v0.3.2:**
+- Automatic filing by rule, switched on per group in its details, only while the group is open; recent automatic moves are listed on Home with Undo, and 2 undos switch it off. See decision X16.
+- A right-click menu on the TabLens icon: Sort Unsorted tabs, Undo, Redo. See decision X17.

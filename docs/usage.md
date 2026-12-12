@@ -1,4 +1,4 @@
-# TabLens (v0.3.1)
+# TabLens (v0.3.2)
 
 Group Chrome tabs by what they're **about**, and **find any text across all open tabs**.
 Static and on-device: no AI agent, no server, no API key, no network requests.
@@ -23,6 +23,8 @@ Open TabLens with the toolbar icon or `Alt+Shift+G`. It opens on **Home**: one s
   - **×** stops that suggestion. A tab with no suggestion gets a **Pick group** menu.
   - **Sort all** does every suggestion at once.
 - **Undo** and **Redo** at the bottom step back and forward through your last 5 moves (grouping, adding a tab, suggestions, Sort all, taking a tab out). Hover to see which move each would change. `Cmd/Ctrl+Z` undoes and `Shift+Cmd/Ctrl+Z` redoes. The ⚙ button opens Settings.
+- **Filed automatically:** tabs a group took by itself in the last 10 minutes (see Group details). **Undo** puts one back in Unsorted; two undos switch automatic filing off for that group.
+- **Right-click the TabLens icon** to sort Unsorted tabs, or undo and redo, without opening the popup.
 
 ### Unsorted and remembered groups
 
@@ -61,6 +63,7 @@ Right-click a group chip on Home, or click a group in Settings:
 - **Rules** are chips. **×** removes one; type in the box after them and press Enter to add one. Use `|` between choices and quotes around words that belong together, e.g. `"amazon prime"|netflix|youtube|jiohotstar`. A space means AND, so `amazon prime|netflix` would need "amazon" **and** one of the others.
 - **Tabs in this group:** click one to switch to it, **×** takes it out of the group (**Undo** puts it back).
 - **N more tabs match · Add** appears when TabLens suggests loose tabs for this group.
+- **Move new tabs that match a rule here automatically** (needs a rule): new tabs that match go straight into the group while it's open, instead of waiting in Unsorted. TabLens never creates a group by itself.
 - **Forget group** removes what TabLens remembers (name, colour, sites, words, rules). The group itself stays open, and TabLens won't learn it again until you group tabs under that name with TabLens.
 
 ### On the page
@@ -103,7 +106,7 @@ docs/                     usage guide, idea, design decisions
 npm test                                   # 40 unit tests, run from the repo root, no dependencies
 
 npm i -D playwright && npx playwright install chromium
-CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 76 checks
+CHROME_PATH=<path to Chrome for Testing or Chromium> npm run test:e2e   # 83 checks
 ```
 
 The end-to-end test loads the extension, opens fixture pages, then checks grouping, exclusion, SPA indexing, grouping + undo, Find counts, reveal + highlight + scroll, stepping across tabs, Esc, cached search on a sleeping tab, sorting Unsorted from Home, and the group details page. Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing or Chromium.

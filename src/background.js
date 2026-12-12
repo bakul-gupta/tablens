@@ -281,6 +281,7 @@ function saveUndo(prev, title) {
     h.undo = [...h.undo, { at: Date.now(), title, prev }].slice(-HISTORY);
     h.redo = []; // a new move starts a new branch
     await chrome.storage.session.set({ history: h });
+    refreshMenus();
   });
 }
 // from = "undo" or "redo": take its newest entry, restore it, and record the inverse on the other side.
@@ -293,6 +294,7 @@ function stepHistory(from) {
     const r = await restore(e.prev);
     if (r.ok) h[to] = [...h[to], { at: Date.now(), title: e.title, prev: r.before }].slice(-HISTORY);
     await chrome.storage.session.set({ history: h });
+    refreshMenus();
     return { ok: r.ok, error: r.error, restored: r.restored, title: e.title };
   });
 }
@@ -507,7 +509,8 @@ chrome.runtime.onStartup.addListener(() => chrome.storage.session.set({ startedA
 
 chrome.tabs.onCreated.addListener(async (tab) => {
   const s = await getSettings();
-  if (!s.inboxEnabled || tab.pinned || tab.incognito) return;
+  if (tab.pinned || tab.incognito) return;
+  if (!s.inboxEnabled && !(await autoFileProfiles(s)).length) return;
   const { startedAt = 0 } = await chrome.storage.session.get("startedAt");
   if (Date.now() - startedAt < RESTORE_GRACE_MS) return; // session restore: Chrome rebuilds groups itself
   const win = await chrome.windows.get(tab.windowId).catch(() => null);
@@ -527,13 +530,17 @@ async function maybeFile(tab) {
   await chrome.storage.session.remove(key); // only ever filed once: a tab the user moves later is never refiled
   if (tab.groupId !== -1 || tab.pinned) return; // Chrome already grouped it (opened from a grouped tab)
   const s = await getSettings();
-  if (!s.inboxEnabled) return;
+  if (!s.inboxEnabled && !(await autoFileProfiles(s)).length) return;
   inboxQueue(() => fileIntoInbox(tab.id, s));
 }
 
 async function fileIntoInbox(tabId, s) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || tab.groupId !== -1 || tab.pinned) return;
+  if (await tryAutoFile(tab, s)) return updateBadge();
+  if (s.inboxEnabled) await intoInbox(tab, s);
+}
+async function intoInbox(tab, s) {
   const inbox = (await chrome.tabGroups.query({ windowId: tab.windowId })).find((g) => isInbox(g, s));
   let gid;
   if (inbox) gid = await chrome.tabs.group({ groupId: inbox.id, tabIds: [tab.id] });
@@ -545,6 +552,69 @@ async function fileIntoInbox(tabId, s) {
   updateBadge();
 }
 
+// ---------------------------------------------------------------- automatic filing (v0.3.2)
+// A group the user switched to "automatic" takes new tabs that match one of its
+// rules straight away, but only while it is open: TabLens never creates a group
+// silently. Two undos of an automatic move switch it off again.
+const AUTO_FILE_KEEP_MS = 10 * 60 * 1000;
+async function autoFileProfiles(s) {
+  if (!s.suggestEnabled) return [];
+  const { profiles = [] } = await chrome.storage.local.get("profiles");
+  return profiles.filter((p) => p.autoFile && p.rules && p.rules.length);
+}
+async function tryAutoFile(tab, s) {
+  const auto = await autoFileProfiles(s);
+  if (!auto.length) return false;
+  const hit = TL.ruleMatches(await buildDocs([tab]), auto, s.synonyms)[tab.id];
+  if (!hit) return false;
+  const group = (await chrome.tabGroups.query({ windowId: tab.windowId })).find((g) => nameKey(g.title) === nameKey(hit.p.name));
+  if (!group) return false;
+  const prev = await prevOf([tab]);
+  await chrome.tabs.group({ groupId: group.id, tabIds: [tab.id] });
+  await saveUndo(prev, hit.p.name);
+  const { autoFiled = [] } = await chrome.storage.session.get("autoFiled");
+  const keep = autoFiled.filter((a) => Date.now() - a.at < AUTO_FILE_KEEP_MS && a.tabId !== tab.id);
+  await chrome.storage.session.set({ autoFiled: [...keep, { tabId: tab.id, profileId: hit.p.id, group: hit.p.name, rule: hit.rule, at: Date.now() }].slice(-20) });
+  return true;
+}
+async function setAutoFile({ id, on }) {
+  return profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    const p = profiles.find((x) => x.id === id);
+    if (!p) return { ok: false, error: "That group has been forgotten." };
+    p.autoFile = !!on;
+    p.autoUndos = 0;
+    await chrome.storage.local.set({ profiles });
+    return { ok: true };
+  });
+}
+// "Undo" on a tab listed under "Filed automatically": back to Unsorted, and it counts against the rule.
+async function undoAutoFile({ tabId }) {
+  const s = await getSettings();
+  const { autoFiled = [] } = await chrome.storage.session.get("autoFiled");
+  const a = autoFiled.find((x) => x.tabId === tabId);
+  if (!a) return { ok: false, error: "That tab isn't listed any more." };
+  await chrome.storage.session.set({ autoFiled: autoFiled.filter((x) => x !== a) });
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab && tab.groupId !== -1) {
+    const prev = await prevOf([tab]);
+    await chrome.tabs.ungroup(tabId);
+    if (s.inboxEnabled) await intoInbox(tab, s);
+    await saveUndo(prev, a.group);
+  }
+  await dismissSuggestion({ profileId: a.profileId, tabIds: [tabId] });
+  let turnedOff = false;
+  await profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    const p = profiles.find((x) => x.id === a.profileId);
+    if (!p) return;
+    p.autoUndos = (p.autoUndos || 0) + 1;
+    if (p.autoUndos >= 2) { p.autoFile = false; p.autoUndos = 0; turnedOff = true; }
+    await chrome.storage.local.set({ profiles });
+  });
+  return { ok: true, group: a.group, turnedOff };
+}
+
 // Badge: how many tabs are waiting in Unsorted, across windows.
 const updateBadge = debounce(async () => {
   const s = await getSettings();
@@ -554,6 +624,7 @@ const updateBadge = debounce(async () => {
   }
   await chrome.action.setBadgeBackgroundColor({ color: "#5f6368" });
   await chrome.action.setBadgeText({ text: n ? String(n) : "" });
+  chrome.contextMenus.update("tl-sort", { title: n ? "Sort Unsorted tabs (" + n + " waiting)" : "Sort Unsorted tabs" }, () => void chrome.runtime.lastError);
 }, 600);
 
 // ---------------------------------------------------------------- remembered groups
@@ -622,7 +693,13 @@ async function getSuggestions({ windowId }) {
   const out = {
     inboxEnabled: s.inboxEnabled, suggestEnabled: s.suggestEnabled, looseCount: loose.length, suggestions: [],
     loose: loose.map((t) => ({ tabId: t.id, title: t.title, url: t.url })),
+    autoFiled: [],
   };
+  const { autoFiled = [] } = await chrome.storage.session.get("autoFiled");
+  const tabById = new Map(tabs.map((t) => [t.id, t]));
+  out.autoFiled = autoFiled
+    .filter((a) => Date.now() - a.at < AUTO_FILE_KEEP_MS && tabById.has(a.tabId) && tabById.get(a.tabId).groupId !== -1)
+    .map((a) => ({ tabId: a.tabId, group: a.group, rule: a.rule, title: tabById.get(a.tabId).title, url: tabById.get(a.tabId).url }));
   if (!s.suggestEnabled || !loose.length) return out;
 
   const { vectors, docs } = await vectorsFor(loose);
@@ -693,7 +770,7 @@ async function listProfiles() {
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   return profiles
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-    .map((p) => ({ id: p.id, name: p.name, color: p.color, sites: Object.entries(p.domains).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]), rules: p.rules || [] }));
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, autoFile: !!p.autoFile, sites: Object.entries(p.domains).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]), rules: p.rules || [] }));
 }
 // Every group the current tab can be added to: open in this window first, then
 // remembered ones that aren't open (adding to those brings the group back).
@@ -788,7 +865,41 @@ const handlers = {
   recolorProfile: (m) => recolorProfile(m),
   setRules: (m) => setRules(m),
   ungroup: (m) => ungroupTab(m),
+  setAutoFile: (m) => setAutoFile(m),
+  undoAutoFile: (m) => undoAutoFile(m),
 };
+
+// ---------------------------------------------------------------- toolbar icon menu (v0.3.2)
+// Right-click the TabLens icon: sort Unsorted, undo or redo, without opening the popup.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: "tl-sort", title: "Sort Unsorted tabs", contexts: ["action"] });
+    chrome.contextMenus.create({ id: "tl-undo", title: "Undo", contexts: ["action"], enabled: false });
+    chrome.contextMenus.create({ id: "tl-redo", title: "Redo", contexts: ["action"], enabled: false });
+    refreshMenus();
+    updateBadge();
+  });
+});
+async function refreshMenus() {
+  const h = await historyState();
+  const done = () => void chrome.runtime.lastError; // the menu may not exist yet
+  chrome.contextMenus.update("tl-undo", { title: h.undo ? "Undo “" + h.undo + "”" : "Undo", enabled: !!h.undo }, done);
+  chrome.contextMenus.update("tl-redo", { title: h.redo ? "Redo “" + h.redo + "”" : "Redo", enabled: !!h.redo }, done);
+}
+async function menuAction(id, windowId) {
+  if (id === "tl-undo") return stepHistory("undo");
+  if (id === "tl-redo") return stepHistory("redo");
+  if (id !== "tl-sort") return null;
+  const d = await getSuggestions({ windowId });
+  if (!d.suggestions.length) return { ok: false, error: "Nothing to sort." };
+  const items = d.suggestions.map((sg) => ({ kind: sg.kind, profileId: sg.profileId, groupId: sg.groupId, name: sg.name, color: sg.color, tabIds: sg.tabs.map((t) => t.tabId) }));
+  const r = await acceptSuggestions({ items, windowId });
+  updateBadge();
+  return r;
+}
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (tab) menuAction(info.menuItemId, tab.windowId).catch(() => {});
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const h = handlers[msg && msg.type];

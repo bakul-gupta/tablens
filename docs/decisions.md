@@ -1,4 +1,4 @@
-# TabLens: decision log (v0.3.1)
+# TabLens: decision log (v0.3.2)
 
 Every decision taken while building the first draft from `idea.md`, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
@@ -220,7 +220,7 @@ Opening on Find uses `chrome.action.openPopup()`. If that isn't available, a fla
 
 **F1. No network requests anywhere.** Nothing is fetched and no analytics are collected.
 
-**F2. Permissions:** `tabs`, `tabGroups`, `scripting`, `storage`, `favicon`, and host access to `<all_urls>`.
+**F2. Permissions:** `tabs`, `tabGroups`, `scripting`, `storage`, `favicon`, `contextMenus` (v0.3.2, see X17), and host access to `<all_urls>`.
 *Why `<all_urls>`:* reading page text on any site is the core feature.
 *Deferred:* an "optional host permission" mode (start with title/URL only, opt in to content) to ease Web Store review.
 
@@ -416,7 +416,7 @@ New groups get an editable label that grows with its text.
 
 **U1. New pure module `lib/suggest.js`** has no `chrome.*` calls, so all scoring, profile and clustering logic is unit-tested in Node (`tests/suggest.test.js`, 9 tests).
 
-**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 and v0.3.1 bring it to 54 (see Y1).
+**U2. New end-to-end test `tests/e2e/phase2.js`** has 30 checks (3 added in v0.2.1 for the add-to-group list and recolouring, 5 in v0.2.2 for rules). v0.3.0 to v0.3.2 bring it to 61 (see Y1).
 - Fixture "sites" run on `*.localhost` subdomains, so each has its own host.
 - It covers: filing after load, blank tabs left alone, Unsorted at the end, remembering a group, the badge count, Bring back with the right colour, a new Kubernetes group, the weather tab left alone, Sort all, Undo back into a rebuilt Unsorted, Add to an open group, Not these, pulled-out tabs staying out, and turning Unsorted off.
 
@@ -501,7 +501,18 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 - At 16 px the lens is bigger (radius 22, not 18) and the strokes heavier (13, not 11), and at 32 px they are 19 and 12, so the ring stays open. 48 and 128 px use the drawing as is.
 - *Trade-off:* the small sizes don't match the SVG exactly. *Revisit* if the 16 px icon still reads as a blob on 1× screens.
 
+**X16. Automatic filing by rule, switched on per group (v0.3.2).** Group details has "Move new tabs that match a rule here automatically, while the group is open".
+- A new tab that matches one of that group's rules (the same strict test as rule suggestions, S10) goes straight into it once its page loads, instead of into Unsorted. It works with Unsorted off too.
+- Only while the group is open in that window: TabLens never creates a group silently (phase2.md 5.3).
+- Each automatic move goes into the undo history and is listed on Home under "Filed automatically" for 10 minutes with its own **Undo**. That Undo puts the tab back in Unsorted, stops that group being suggested for it, and counts against the rule: 2 of them switch automatic filing off for the group.
+- The switch is greyed out until the group has a rule. Off by default.
+- *Changed from phase2.md 5.3:* the user turns it on in details instead of being offered it after 3 accepts, and it uses rules, not similarity scores, because rules are what the user can read and edit.
+
+**X17. Right-click menu on the TabLens icon (v0.3.2):** "Sort Unsorted tabs (N waiting)", "Undo “…”" and "Redo “…”", greyed out when there is nothing to do.
+- Sort runs every suggestion, exactly like Sort all; Undo and Redo use the same history as the popup. Titles update as the badge and history change.
+- Needs the `contextMenus` permission, which shows no install warning. *Why:* when the badge says tabs are waiting and the suggestions are trusted, opening the popup is an extra step.
+
 ## Y. Quality
 
-**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 54/54 for Phase 2 and 3: 24 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, "Learned from" on the details page, a row's button moving only its tab (and Undo), taking a tab out in details (and Undo), no Undo after a rule edit, Forget sticking while the group is open, the minimum match redrawing results, and the undo history (5 steps, the 6th gone, Redo through all 5, a new move clearing Redo, Redo from the button). No console errors.
+**Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 61/61 for Phase 2 and 3: 31 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, "Learned from" on the details page, a row's button moving only its tab (and Undo), taking a tab out in details (and Undo), no Undo after a rule edit, Forget sticking while the group is open, the minimum match redrawing results, and the undo history (5 steps, the 6th gone, Redo through all 5, a new move clearing Redo, Redo from the button), automatic filing (filed, listed, Undo back to Unsorted, off after 2 undos, waits in Unsorted when off) and the icon menu (Sort, Undo). No console errors.
 

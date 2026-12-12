@@ -274,6 +274,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tripNow = (await msg({ type: "profiles" })).find((p) => p.name === "Trip");
   const liveTrip = await sw.evaluate(async () => (await chrome.tabGroups.query({})).filter((g) => g.title === "Trip").map((g) => g.color));
   check("recolouring a remembered group changes it and any open copy", tripNow.color === "green" && liveTrip.every((c) => c === "green"), JSON.stringify(liveTrip));
+  // 10b. automatic filing by rule, with Undo that switches it off after 2
+  const wP = (await msg({ type: "profiles" })).find((p) => p.name === "Weather");
+  await msg({ type: "setAutoFile", id: wP.id, on: true });
+  const idOf = (pg) => sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, pg.url());
+  const auto1 = await open(url("weather", "weather.html") + "?auto1");
+  await sleep(2000);
+  check("a new tab that matches a rule goes straight into a group set to file automatically", (await groupOf(auto1)) === "Weather", await groupOf(auto1));
+  const sAuto = await msg({ type: "suggest", windowId });
+  check("it is listed under Filed automatically", sAuto.autoFiled.some((a) => a.group === "Weather"), JSON.stringify(sAuto.autoFiled));
+  await popup.reload();
+  await popup.waitForSelector("#a-wrap:not([hidden]) #a-list .loose", { timeout: 5000 });
+  await popup.click("#a-list .loose button.textbtn");
+  await sleep(1000);
+  check("its Undo moves it back to Unsorted", (await groupOf(auto1)) === "Unsorted", await groupOf(auto1));
+  const auto2 = await open(url("weather", "weather.html") + "?auto2");
+  await sleep(2000);
+  const filed2 = await groupOf(auto2);
+  const u2 = await msg({ type: "undoAutoFile", tabId: await idOf(auto2) });
+  const wNow = (await msg({ type: "profiles" })).find((p) => p.name === "Weather");
+  check("a second Undo switches automatic filing off", filed2 === "Weather" && u2.turnedOff && !wNow.autoFile, filed2 + " " + JSON.stringify(u2));
+  const auto3 = await open(url("weather", "weather.html") + "?auto3");
+  await sleep(2000);
+  check("with it off, a matching tab waits in Unsorted again", (await groupOf(auto3)) === "Unsorted", await groupOf(auto3));
+
+  // 10c. the toolbar icon menu sorts and undoes without the popup
+  const sorted = await sw.evaluate((w) => menuAction("tl-sort", w), windowId);
+  check("the icon menu's Sort moves suggested Unsorted tabs", !!sorted && sorted.ok && (await groupOf(auto3)) === "Weather", JSON.stringify(sorted));
+  const menuUndo = await sw.evaluate(() => menuAction("tl-undo"));
+  check("the icon menu's Undo reverts that sort", menuUndo.ok && (await groupOf(auto3)) === "Unsorted", JSON.stringify(menuUndo));
+  for (const pg of [auto1, auto2, auto3]) await pg.close();
+
   // 11. undo history keeps the last 5 moves, and redo walks them forward again
   const where = () => sw.evaluate(async (id) => { const t = await chrome.tabs.get(id); return t.groupId === -1 ? null : (await chrome.tabGroups.get(t.groupId)).title; }, wId);
   for (let i = 1; i <= 6; i++) await msg({ type: "group", tabIds: [wId], title: "H" + i, color: "grey", windowId });

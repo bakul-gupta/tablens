@@ -209,6 +209,8 @@ This replaces the "saved rules" item from the v1.1 roadmap. Users don't write ru
 
 *Changed in v0.2.2:* auto-file isn't built yet. Users can write rules after all: the words typed to make a group become its rules, and they can be edited in Settings. A rule only makes a **suggestion**, never a silent move. See 12.3.
 
+*Changed in v0.3.2:* auto-file is built, switched on per group in its details page and driven by rules (see phase3.md and decision X16).
+
 ### 5.4 Settings additions
 
 - Send new loose tabs to Unsorted (on/off, name, colour, collapsed)

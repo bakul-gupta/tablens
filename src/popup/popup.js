@@ -113,7 +113,7 @@
   }
   async function loadHome() {
     const [data] = await Promise.all([send({ type: "suggest", windowId }), loadGroups()]);
-    oData = Object.assign({ suggestions: [], loose: [], looseCount: 0 }, data);
+    oData = Object.assign({ suggestions: [], loose: [], looseCount: 0, autoFiled: [] }, data);
     renderSort();
   }
 
@@ -145,7 +145,29 @@
     refresh();
   }
 
+  function renderAuto() {
+    const list = $("a-list");
+    list.textContent = "";
+    for (const a of oData.autoFiled || []) {
+      const li = el("li", "loose");
+      const name = el("div", "name");
+      name.append(el("div", "title", a.title || a.url), el("div", "why", "Moved to “" + a.group + "” by your rule “" + a.rule + "”"));
+      const b = el("button", "textbtn", "Undo");
+      b.title = "Move it back and count it against the rule";
+      b.addEventListener("click", async () => {
+        const r = await send({ type: "undoAutoFile", tabId: a.tabId });
+        if (!r || !r.ok) status((r && r.error) || "Couldn't move it back.", true);
+        else done(r.turnedOff ? "Moved back. Automatic filing for “" + r.group + "” is off after 2 undos." : "Moved back. It won't be suggested for “" + r.group + "” again.");
+        loadHome();
+      });
+      li.append(favicon(a.url), name, b);
+      list.appendChild(li);
+    }
+    $("a-wrap").hidden = !list.childNodes.length;
+  }
+
   function renderSort() {
+    renderAuto();
     const d = oData;
     $("o-title").textContent = (d.inboxEnabled ? "Unsorted" : "Not in a group") + (d.looseCount ? " · " + d.looseCount : "");
     const bySug = new Map();
@@ -556,6 +578,9 @@
     label(p.name, p.color, $("d-label"));
     $("d-sites").textContent = p.sites.length ? "Learned from: " + p.sites.join(", ") : "";
     $("d-sites").hidden = !p.sites.length;
+    $("d-auto").checked = p.autoFile;
+    $("d-auto").disabled = !p.rules.length;
+    $("d-auto-row").title = p.rules.length ? "" : "Add a rule first";
     const g = gGroups.find((x) => x.open && x.profileId === id);
     $("d-count").textContent = g ? plural(g.count, "tab") + " · open" : "Closed";
     for (const b of $("d-colors").children) {
@@ -642,6 +667,13 @@
     saveRules([...dRules, v]);
   });
   $("d-back").addEventListener("click", back);
+  $("d-auto").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    const r = await send({ type: "setAutoFile", id: dId, on });
+    const name = $("d-label").textContent;
+    if (!r || !r.ok) return status((r && r.error) || "Couldn't change that.", true);
+    status(on ? "New tabs that match a rule now go straight into “" + name + "” while it's open." : "Automatic filing is off for “" + name + "”.");
+  });
   $("d-more").addEventListener("click", async () => {
     if (!dMore) return;
     await accept([dMore], null);

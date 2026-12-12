@@ -34,6 +34,10 @@
       <div class="sec">Add this tab to</div>
       <div class="chips" id="h-chips"></div>
     </div>
+    <div id="a-wrap" hidden>
+      <div class="sec">Filed automatically</div>
+      <ul id="a-list" class="list"></ul>
+    </div>
     <div class="sec"><span id="o-title">Unsorted</span><button id="o-all" class="textbtn" hidden>Sort all</button></div>
     <ul id="o-list" class="list"></ul>
     <div id="o-empty" class="empty"></div>
@@ -73,6 +77,7 @@
     <div class="chips" id="d-rules">
       <input id="d-rule" class="ruleinp" type="text" maxlength="200" spellcheck="false" placeholder="Add a rule, e.g. netflix|youtube" aria-label="Add a rule" />
     </div>
+    <label class="check dauto" id="d-auto-row"><input type="checkbox" id="d-auto" /> Move new tabs that match a rule here automatically, while the group is open</label>
     <div id="d-tabs-wrap">
       <div class="sec">Tabs in this group</div>
       <ul id="d-tabs" class="list"></ul>

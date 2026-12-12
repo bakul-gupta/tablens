@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TabLens: group tabs and find text across them",
   "short_name": "TabLens",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Group tabs by topic and search the text of every open tab. Works entirely on your device.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -10,7 +10,8 @@
     "tabGroups",
     "scripting",
     "storage",
-    "favicon"
+    "favicon",
+    "contextMenus"
   ],
   "host_permissions": [
     "<all_urls>"

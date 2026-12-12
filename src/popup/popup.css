@@ -330,6 +330,8 @@ select.gbtn { color: var(--ink-2); }
 .chipx svg { width: 13px; height: 13px; }
 .ruleinp { flex: 1; min-width: 160px; height: 28px; padding: 0 10px; border: 1px dashed var(--rule); border-radius: 14px; background: transparent; color: var(--ink); font: 12px ui-monospace, Menlo, monospace; }
 .ruleinp:focus { border: 1px solid var(--focus); outline: 0; }
+.dauto { margin-top: 6px; font-size: 12.5px; }
+.dauto:has(input:disabled) { color: var(--ink-3); }
 
 /* ---------- settings ---------- */
 .backbtn {
