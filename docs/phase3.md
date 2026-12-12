@@ -90,4 +90,4 @@ Built as described above.
 
 **Added in v0.3.1:** Undo keeps the last 5 moves, and a Redo button walks them forward again (`Cmd/Ctrl+Z`, `Shift+Cmd/Ctrl+Z`). See decision X14.
 
-**Added in v0.3.1:** a new icon, a lens inside a browser tab, drawn in `src/icons/icon.svg`. See decision X15.
+**Added in v0.3.1:** a new icon, a lens inside a browser tab. See decision X15.

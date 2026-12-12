@@ -496,7 +496,7 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 
 **X7. `groups` returns each group's tab count and remembered-group id; `suggest` returns the list of loose tabs.** Both are needed for Home; no new storage.
 
-**X15. New icon: a lens inside a browser tab (v0.3.1).** White on a blue rounded square, drawn in `src/icons/icon.svg`; the four PNGs are rendered from it.
+**X15. New icon: a lens inside a browser tab (v0.3.1).** White on a blue rounded square. The four PNGs were rendered from an SVG that isn't kept in `src/`, since Chrome only loads the PNGs; it is in commit 799008d.
 - *Why:* the old magnifier looked like any search tool. The tab outline says what TabLens searches and groups. It is the logo picked for the launch video (option A of three).
 - At 16 px the lens is bigger (radius 22, not 18) and the strokes heavier (13, not 11), and at 32 px they are 19 and 12, so the ring stays open. 48 and 128 px use the drawing as is.
 - *Trade-off:* the small sizes don't match the SVG exactly. *Revisit* if the 16 px icon still reads as a blob on 1× screens.
