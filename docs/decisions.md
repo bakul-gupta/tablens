@@ -496,6 +496,11 @@ Plan and what's built: [phase3.md](phase3.md). Designs A1 and B3 from `docs/desi
 
 **X7. `groups` returns each group's tab count and remembered-group id; `suggest` returns the list of loose tabs.** Both are needed for Home; no new storage.
 
+**X15. New icon: a lens inside a browser tab (v0.3.1).** White on a blue rounded square, drawn in `src/icons/icon.svg`; the four PNGs are rendered from it.
+- *Why:* the old magnifier looked like any search tool. The tab outline says what TabLens searches and groups. It is the logo picked for the launch video (option A of three).
+- At 16 px the lens is bigger (radius 22, not 18) and the strokes heavier (13, not 11), and at 32 px they are 19 and 12, so the ring stays open. 48 and 128 px use the drawing as is.
+- *Trade-off:* the small sizes don't match the SVG exactly. *Revisit* if the 16 px icon still reads as a blob on 1× screens.
+
 ## Y. Quality
 
 **Y1. Tests at build time:** unit 29/29 and 11/11 (unchanged, no pure logic changed). End-to-end 22/22 for v1 (rewritten for the one box) and 54/54 for Phase 2 and 3: 24 new checks cover chips with counts, right-click to details, adding and removing a rule chip, recolouring from details, the group's tabs, Settings to details and back, Settings rows showing only the rule count with labels not squeezed, "Learned from" on the details page, a row's button moving only its tab (and Undo), taking a tab out in details (and Undo), no Undo after a rule edit, Forget sticking while the group is open, the minimum match redrawing results, and the undo history (5 steps, the 6th gone, Redo through all 5, a new move clearing Redo, Redo from the button). No console errors.
